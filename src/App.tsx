@@ -52,7 +52,7 @@ import type {
 } from './types';
 
 function DashboardShell() {
-  const { user, token, backendMode, nodeRedUrl, logout, apiFetch } = useAuth();
+  const { user, loading, token, backendMode, nodeRedUrl, logout, apiFetch } = useAuth();
   const [darkMode, setDarkMode] = useState(false);
   const [activeSection, setActiveSection] = useState<NavSection>('overview');
   const [searchQuery, setSearchQuery] = useState('');
@@ -396,6 +396,14 @@ function DashboardShell() {
         : prev,
     );
   };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#f4f5f0] dark:bg-[#0d0f12] flex items-center justify-center">
+        <div className="text-xs font-bold tracking-[0.2em] uppercase text-neutral-400">Memuat sesi...</div>
+      </div>
+    );
+  }
 
   if (!user) {
     return <AuthScreen darkMode={darkMode} onToggleDark={setDarkMode} />;
