@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" width="1120" height="520" role="img" aria-label="ChickSight System Architecture">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f4f5f0"/>
+      <stop offset="100%" stop-color="#eceee5"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#0f172a" flood-opacity="0.07"/>
+    </filter>
+    <marker id="arrowYellow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#ca8a04"/>
+    </marker>
+    <marker id="arrowDark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas Background -->
+  <rect width="1120" height="520" rx="28" fill="url(#bgGrad)"/>
+
+  <!-- Header -->
+  <text x="44" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="22" font-weight="700" fill="#171717">ChickSight — System Architecture</text>
+  <text x="44" y="78" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="13" fill="#525252">Pure-Frontend React PWA + Full Node-RED Backend + Direct Edge Camera Stream</text>
+
+  <!-- COLUMN 1: EDGE CAMERA -->
+  <g filter="url(#cardShadow)">
+    <rect x="44" y="114" width="290" height="296" rx="22" fill="#181b21"/>
+  </g>
+  <rect x="64" y="134" width="96" height="24" rx="12" fill="#facc15"/>
+  <text x="112" y="150" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" font-weight="700" fill="#09090b">EDGE CAMERA</text>
+  <text x="64" y="186" font-family="Inter, -apple-system, sans-serif" font-size="17" font-weight="700" fill="#ffffff">Smart DOC Camera</text>
+  <text x="64" y="207" font-family="Inter, -apple-system, sans-serif" font-size="12" fill="#a3a3a3">4-Quadrant Cardboard Box</text>
+
+  <!-- Mini 4-quadrant visual -->
+  <rect x="64" y="226" width="250" height="106" rx="14" fill="#111318" stroke="#2e333d" stroke-width="1.5"/>
+  <line x1="189" y1="226" x2="189" y2="332" stroke="#facc15" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <line x1="64" y1="279" x2="314" y2="279" stroke="#facc15" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <text x="76" y="248" font-family="ui-monospace, monospace" font-size="11" font-weight="600" fill="#fde047">Q1 · TL</text>
+  <text x="200" y="248" font-family="ui-monospace, monospace" font-size="11" font-weight="600" fill="#fde047">Q2 · TR</text>
+  <text x="76" y="302" font-family="ui-monospace, monospace" font-size="11" font-weight="600" fill="#fde047">Q3 · BL</text>
+  <text x="200" y="302" font-family="ui-monospace, monospace" font-size="11" font-weight="600" fill="#fde047">Q4 · BR</text>
+  <rect x="114" y="246" width="22" height="18" rx="3" fill="none" stroke="#facc15" stroke-width="1.5"/>
+  <rect x="242" y="252" width="22" height="18" rx="3" fill="none" stroke="#facc15" stroke-width="1.5"/>
+  <rect x="130" y="294" width="22" height="18" rx="3" fill="none" stroke="#facc15" stroke-width="1.5"/>
+  <rect x="255" y="295" width="22" height="18" rx="3" fill="none" stroke="#facc15" stroke-width="1.5"/>
+
+  <text x="64" y="362" font-family="ui-monospace, monospace" font-size="11" fill="#e5e5e5">• ws://&lt;ip&gt;:8090 (JSON + JPEG Frame)</text>
+  <text x="64" y="382" font-family="ui-monospace, monospace" font-size="11" fill="#a3a3a3">• AP Mode Default: 192.168.42.1</text>
+
+  <!-- COLUMN 2: NODE-RED BACKEND -->
+  <g filter="url(#cardShadow)">
+    <rect x="415" y="114" width="290" height="296" rx="22" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/>
+  </g>
+  <rect x="435" y="134" width="132" height="24" rx="12" fill="#fef08a"/>
+  <text x="501" y="150" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#713f12">NODE-RED (:1880)</text>
+  <text x="435" y="186" font-family="Inter, -apple-system, sans-serif" font-size="17" font-weight="700" fill="#171717">Full Backend Flows</text>
+  <text x="435" y="207" font-family="ui-monospace, monospace" font-size="11" fill="#737373">nodered/flows.json</text>
+
+  <rect x="435" y="224" width="250" height="44" rx="12" fill="#fafafa" stroke="#e5e5e5"/>
+  <text x="448" y="243" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#171717">REST API + CORS + Auth</text>
+  <text x="448" y="259" font-family="ui-monospace, monospace" font-size="10.5" fill="#737373">/api/auth/* · /api/batches · /api/camera</text>
+
+  <rect x="435" y="276" width="250" height="44" rx="12" fill="#fafafa" stroke="#e5e5e5"/>
+  <text x="448" y="295" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#171717">Telemetry, Alerts &amp; CSV</text>
+  <text x="448" y="311" font-family="ui-monospace, monospace" font-size="10.5" fill="#737373">/api/dashboard · /api/snapshots · /ws/live</text>
+
+  <rect x="435" y="328" width="120" height="62" rx="12" fill="#fefce8" stroke="#fde047"/>
+  <text x="447" y="350" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#713f12">JSON Storage</text>
+  <text x="447" y="368" font-family="ui-monospace, monospace" font-size="10" fill="#854d0e">chicksight-db</text>
+  <text x="447" y="381" font-family="ui-monospace, monospace" font-size="10" fill="#854d0e">.json</text>
+
+  <rect x="565" y="328" width="120" height="62" rx="12" fill="#fafafa" stroke="#e5e5e5"/>
+  <text x="577" y="350" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#171717">AI Inspector</text>
+  <text x="577" y="368" font-family="ui-monospace, monospace" font-size="10" fill="#737373">Gemini 2.5</text>
+  <text x="577" y="381" font-family="ui-monospace, monospace" font-size="10" fill="#737373">REST API</text>
+
+  <!-- COLUMN 3: FULL FRONTEND SPA + PWA -->
+  <g filter="url(#cardShadow)">
+    <rect x="786" y="114" width="290" height="296" rx="22" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/>
+  </g>
+  <rect x="806" y="134" width="138" height="24" rx="12" fill="#facc15"/>
+  <text x="875" y="150" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#09090b">FRONTEND PWA (:3000)</text>
+  <text x="806" y="186" font-family="Inter, -apple-system, sans-serif" font-size="17" font-weight="700" fill="#171717">React 19 + Vite SPA</text>
+  <text x="806" y="207" font-family="Inter, -apple-system, sans-serif" font-size="12" fill="#737373">Zero Node/Express Server Required</text>
+
+  <rect x="806" y="224" width="250" height="44" rx="12" fill="#fafafa" stroke="#e5e5e5"/>
+  <text x="819" y="243" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#171717">Live Canvas &amp; Bento Telemetry</text>
+  <text x="819" y="259" font-family="ui-monospace, monospace" font-size="10.5" fill="#737373">Object-Contain Overlay · Q1-Q4 Cards</text>
+
+  <rect x="806" y="276" width="250" height="44" rx="12" fill="#fafafa" stroke="#e5e5e5"/>
+  <text x="819" y="295" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#171717">Auto-Pair &amp; AI Sidebar Chat</text>
+  <text x="819" y="311" font-family="ui-monospace, monospace" font-size="10.5" fill="#737373">Radar Scan (:8090 / :1880) · Bottom Sheet</text>
+
+  <rect x="806" y="328" width="250" height="62" rx="12" fill="#fefce8" stroke="#fde047"/>
+  <text x="819" y="349" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#713f12">Dual Mode + Offline PWA</text>
+  <text x="819" y="366" font-family="Inter, sans-serif" font-size="11" fill="#854d0e">• Connected: Node-RED HTTP + /ws/live</text>
+  <text x="819" y="381" font-family="Inter, sans-serif" font-size="11" fill="#854d0e">• Standalone: Direct WS + Local Storage</text>
+
+  <!-- ARROWS BETWEEN COLUMNS -->
+  <!-- Camera -> Node-RED -->
+  <line x1="334" y1="242" x2="407" y2="242" stroke="#ca8a04" stroke-width="2.5" marker-end="url(#arrowYellow)"/>
+  <text x="374" y="233" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#854d0e">WS :8090</text>
+
+  <!-- Node-RED <-> Frontend -->
+  <line x1="705" y1="242" x2="778" y2="242" stroke="#334155" stroke-width="2.5" marker-end="url(#arrowDark)"/>
+  <text x="745" y="233" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#334155">HTTP + WS</text>
+  <line x1="786" y1="298" x2="713" y2="298" stroke="#334155" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arrowDark)"/>
+  <text x="745" y="314" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#525252">Sync / Auth</text>
+
+  <!-- Direct Camera -> Browser Bypass Arc -->
+  <path d="M 189 410 C 189 472, 931 472, 931 416" fill="none" stroke="#ca8a04" stroke-width="2.5" stroke-dasharray="6 4" marker-end="url(#arrowYellow)"/>
+  <rect x="420" y="446" width="280" height="24" rx="12" fill="#fef08a" stroke="#eab308" stroke-width="1"/>
+  <text x="560" y="462" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#713f12">Direct Browser WebSocket (ws://camera:8090)</text>
+</svg>
