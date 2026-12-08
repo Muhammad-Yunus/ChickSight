@@ -8,30 +8,32 @@ import {
 } from 'lucide-react';
 import type { DailyTrendItem, DetectionSnapshot } from '../types';
 
-interface QuadrantCardProps {
+interface MetricCardProps {
   title: string;
   subtitle: string;
-  count: number;
+  value: string | number;
+  unit: string;
   icon: React.ReactNode;
-  active: boolean;
-  onClick: () => void;
+  highlight?: boolean;
+  onClick?: () => void;
 }
 
-export function QuadrantCard({
+export function MetricCard({
   title,
   subtitle,
-  count,
+  value,
+  unit,
   icon,
-  active,
+  highlight = false,
   onClick,
-}: QuadrantCardProps) {
+}: MetricCardProps) {
   return (
     <button
       type="button"
       onClick={onClick}
       className={`text-left p-4 sm:p-5 rounded-[22px] sm:rounded-[24px] bg-white dark:bg-[#181b21] shadow-[0_2px_16px_-2px_rgba(0,0,0,0.04)] flex flex-col justify-between min-h-[118px] sm:min-h-[136px] transition-all cursor-pointer border ${
-        active
-          ? 'border-yellow-400 ring-2 ring-yellow-400/30'
+        highlight
+          ? 'border-yellow-400 ring-2 ring-yellow-400/25'
           : 'border-transparent hover:border-yellow-300/60 dark:hover:border-yellow-500/30'
       }`}
     >
@@ -52,13 +54,13 @@ export function QuadrantCard({
       <div className="flex items-end justify-between mt-3">
         <div className="flex items-baseline">
           <span className="text-[24px] sm:text-[28px] font-semibold tracking-tight text-neutral-900 dark:text-neutral-100 tabular-nums leading-none">
-            {count}
+            {value}
           </span>
-          <span className="text-[11px] sm:text-xs font-medium text-neutral-400 ml-1.5">ekor</span>
+          <span className="text-[11px] sm:text-xs font-medium text-neutral-400 ml-1.5">{unit}</span>
         </div>
         <span
           className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
-            active
+            highlight
               ? 'bg-yellow-400 text-neutral-950'
               : 'text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800'
           }`}
@@ -79,22 +81,19 @@ export function BatchTrendCard({
   dailyTrend: DailyTrendItem[];
   onOpenBatches: () => void;
 }) {
-  const maxVal = Math.max(
-    1,
-    ...dailyTrend.flatMap((d) => [d.q1, d.q2, d.q3, d.q4, d.total / 4]),
-  );
+  const maxVal = Math.max(1, ...dailyTrend.map((d) => d.total));
 
   return (
     <div className="rounded-[22px] sm:rounded-[24px] bg-white dark:bg-[#181b21] p-4 sm:p-5 shadow-[0_2px_16px_-2px_rgba(0,0,0,0.04)] flex flex-col justify-between min-h-[250px] sm:min-h-[288px]">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-[13px] sm:text-[14px] font-medium text-neutral-800 dark:text-neutral-100">
           <TrendingUp className="w-4 h-4 text-neutral-500 dark:text-neutral-400" />
-          <span>Distribusi Harian 4 Kuadran</span>
+          <span>Tren Harian Prosotan</span>
         </div>
         <button
           type="button"
           onClick={onOpenBatches}
-          aria-label="Lihat semua batch"
+          aria-label="Lihat semua sesi"
           className="w-8 h-8 sm:w-7 sm:h-7 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 flex items-center justify-center text-neutral-500 dark:text-neutral-400 transition-colors cursor-pointer"
         >
           <ArrowUpRight className="w-4 h-4" />
@@ -108,34 +107,28 @@ export function BatchTrendCard({
         <span className="text-xs font-medium text-neutral-400">ekor terhitung hari ini</span>
       </div>
 
-      {/* 7-day 4-bar capsule clusters (Q1, Q2, Q3, Q4 per day) */}
-      <div className="mt-5 sm:mt-6 grid grid-cols-7 gap-1 sm:gap-2 items-end h-[132px] sm:h-[145px]">
+      {/* 7-day capsule bars */}
+      <div className="mt-5 sm:mt-6 grid grid-cols-7 gap-2 items-end h-[132px] sm:h-[145px]">
         {dailyTrend.map((day, idx) => {
-          const bars = [day.q1, day.q2, day.q3, day.q4];
           const hasData = day.total > 0 || day.samples > 0;
           const isToday = idx === dailyTrend.length - 1;
           const shortLabel = day.label.split(' ')[0];
+          const pct = hasData ? Math.max(16, Math.round((day.total / maxVal) * 100)) : 28 + ((idx * 13) % 38);
 
           return (
             <div key={day.date} className="flex flex-col items-center gap-2 h-full justify-end">
-              <div className="flex items-end gap-[2px] sm:gap-[3px] h-[102px] sm:h-[112px] w-full justify-center">
-                {bars.map((val, bIdx) => {
-                  const pct = hasData ? Math.max(14, Math.round((val / maxVal) * 100)) : 22 + ((bIdx * 11 + idx * 7) % 35);
-                  return (
-                    <div
-                      key={bIdx}
-                      title={`${day.label} Q${bIdx + 1}: ${val} ekor`}
-                      style={{ height: `${pct}%` }}
-                      className={`w-1 sm:w-2 rounded-full transition-all duration-300 ${
-                        hasData
-                          ? isToday
-                            ? 'bg-[#eab308]'
-                            : 'bg-[#ca8a04]'
-                          : 'bg-neutral-200/90 dark:bg-neutral-800'
-                      }`}
-                    />
-                  );
-                })}
+              <div className="flex items-end h-[102px] sm:h-[112px] w-full justify-center">
+                <div
+                  title={`${day.label}: ${day.total} ekor (${day.batches} sesi)`}
+                  style={{ height: `${pct}%` }}
+                  className={`w-3 sm:w-4 rounded-full transition-all duration-300 ${
+                    hasData
+                      ? isToday
+                        ? 'bg-[#eab308]'
+                        : 'bg-[#ca8a04]'
+                      : 'bg-neutral-200/90 dark:bg-neutral-800'
+                  }`}
+                />
               </div>
               <span className="text-[10px] sm:text-[11px] text-neutral-400 whitespace-nowrap tabular-nums">
                 <span className="sm:hidden">{shortLabel}</span>
@@ -174,7 +167,7 @@ export function TodayThroughputCard({
         <button
           type="button"
           onClick={onOpenLogs}
-          aria-label="Buka log deteksi"
+          aria-label="Buka riwayat deteksi"
           className="w-7 h-7 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 flex items-center justify-center text-neutral-500 dark:text-neutral-400 transition-colors cursor-pointer"
         >
           <ArrowUpRight className="w-4 h-4" />
@@ -189,11 +182,11 @@ export function TodayThroughputCard({
           <span className="text-xs font-medium text-neutral-400">DOC</span>
         </div>
         <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 tabular-nums">
-          Batch: {batchesCount}
+          Sesi: {batchesCount}
         </span>
       </div>
 
-      {/* 14 vertical capsule bars matching Water Flow in reference */}
+      {/* 14 vertical capsule bars */}
       <div className="mt-4 grid grid-cols-14 gap-1.5 items-end h-[72px]">
         {Array.from({ length: slots }).map((_, idx) => {
           const offset = slots - recent.length;
@@ -271,7 +264,7 @@ export function InferencePerformanceCard({
         </div>
       </div>
 
-      {/* 7 grouped capsule columns matching Power Consumption in reference */}
+      {/* 7 grouped capsule columns */}
       <div className="mt-4 grid grid-cols-7 gap-2 items-end h-[86px]">
         {Array.from({ length: slots }).map((_, idx) => {
           const offset = slots - recent.length;

@@ -26,9 +26,9 @@ interface AiAssistantSidebarProps {
 }
 
 const QUICK_PROMPTS = [
-  'Cek keseimbangan 4 kuadran DOC saat ini',
-  'Evaluasi kepadatan dan potensi ayam menumpuk',
-  'Ringkas hasil hitungan kamera terbaru',
+  'Analisis kelancaran aliran DOC di prosotan saat ini',
+  'Cek potensi penumpukan anak ayam di jalur prosotan',
+  'Ringkas hasil hitungan kamera dan target sesi terbaru',
 ];
 
 export function AiAssistantSidebar({
@@ -81,11 +81,9 @@ export function AiAssistantSidebar({
           liveCounts: liveFrame
             ? {
                 totalCount: liveFrame.totalCount,
-                q1: liveFrame.q1Count,
-                q2: liveFrame.q2Count,
-                q3: liveFrame.q3Count,
-                q4: liveFrame.q4Count,
+                inZoneCount: liveFrame.inZoneCount ?? 0,
                 avgConfidence: liveFrame.avgConfidence,
+                fps: liveFrame.fps,
               }
             : null,
           frameBase64: hasFrame ? liveFrame?.imageBase64 : null,
@@ -150,7 +148,7 @@ export function AiAssistantSidebar({
                 AI Inspector DOC
               </h2>
               <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-                Asisten pemantauan kepadatan &amp; sebaran 4 kuadran
+                Asisten pemantauan aliran &amp; hitungan DOC prosotan
               </p>
             </div>
           </div>
@@ -192,10 +190,10 @@ export function AiAssistantSidebar({
               </div>
               <div className="space-y-1">
                 <p className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                  Tanyakan Kondisi Kardus DOC
+                  Tanyakan Kondisi Prosotan DOC
                 </p>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
-                  Asisten membaca hitungan kuadran Q1–Q4, batch aktif, dan frame kamera terbaru secara langsung.
+                  Asisten membaca hitungan jalur prosotan, sesi aktif, dan frame kamera terbaru secara langsung.
                 </p>
               </div>
               <div className="w-full space-y-2 pt-1">
@@ -286,7 +284,7 @@ export function AiAssistantSidebar({
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Tulis pertanyaan tentang kuadran DOC..."
+              placeholder="Tulis pertanyaan tentang hitungan prosotan DOC..."
               className="flex-1 resize-none rounded-2xl bg-neutral-50 dark:bg-[#111318] border border-neutral-200 dark:border-neutral-800 px-3.5 py-2.5 text-xs text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-yellow-400"
             />
             <button

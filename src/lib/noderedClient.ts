@@ -12,7 +12,7 @@ import type {
 export type BackendMode = 'nodered' | 'local';
 
 const NODERED_URL_KEY = 'chicksight_nodered_url';
-const LOCAL_STORE_KEY = 'chicksight_local_store_v1';
+const LOCAL_STORE_KEY = 'chicksight_local_store_v2';
 
 interface StoredUser extends UserProfile {
   passwordHash: string;
@@ -163,7 +163,6 @@ export async function detectBackendOnBoot(): Promise<{ mode: BackendMode; url: s
   }
 
   if (typeof window !== 'undefined') {
-    // If the built dist/ is served directly by Node-RED httpStatic (same origin)
     if (window.location.port === '1880') {
       const origin = window.location.origin;
       if (await testNodeRedUrl(origin, 1500)) {
@@ -171,7 +170,6 @@ export async function detectBackendOnBoot(): Promise<{ mode: BackendMode; url: s
       }
     }
 
-    // On HTTP local network serving (e.g. Vite on :3000), auto-probe port 1880 on same host
     if (window.location.protocol === 'http:') {
       const sameHost1880 = `http://${window.location.hostname}:1880`;
       if (await testNodeRedUrl(sameHost1880, 1200)) {
@@ -221,21 +219,15 @@ function getOrCreateLocalCameraConfig(store: LocalStore, userId: number): Camera
   const created: CameraConfig = {
     id: store.seq.config++,
     userId,
-    name: 'Kamera Kandang 01',
+    name: 'Kamera Prosotan 01',
     wsUrl: '',
     mjpegUrl: '',
-    modelName: 'Deteksi DOC',
+    modelName: 'Deteksi DOC Prosotan',
     coordFormat: 'center',
     confidenceThreshold: 0.45,
     targetBoxCapacity: 100,
-    splitX: 0.5,
-    splitY: 0.5,
-    quadrantLabels: {
-      q1: 'Kuadran 1 · Kiri-Atas',
-      q2: 'Kuadran 2 · Kanan-Atas',
-      q3: 'Kuadran 3 · Kiri-Bawah',
-      q4: 'Kuadran 4 · Kanan-Bawah',
-    },
+    lineOrientation: 'horizontal',
+    linePosition: 0.55,
     updatedAt: new Date().toISOString(),
   };
   store.cameraConfigs.push(created);
@@ -350,17 +342,8 @@ async function handleLocalApi<T>(path: string, init: RequestInit, token: string 
     cfg.coordFormat = body.coordFormat === 'topleft' ? 'topleft' : 'center';
     cfg.confidenceThreshold = Math.min(0.99, Math.max(0.1, Number(body.confidenceThreshold ?? cfg.confidenceThreshold)));
     cfg.targetBoxCapacity = Math.min(2000, Math.max(1, Math.round(Number(body.targetBoxCapacity ?? cfg.targetBoxCapacity))));
-    cfg.splitX = Math.min(0.9, Math.max(0.1, Number(body.splitX ?? cfg.splitX)));
-    cfg.splitY = Math.min(0.9, Math.max(0.1, Number(body.splitY ?? cfg.splitY)));
-    if (body.quadrantLabels && typeof body.quadrantLabels === 'object') {
-      const l = body.quadrantLabels as Record<string, unknown>;
-      cfg.quadrantLabels = {
-        q1: typeof l.q1 === 'string' && l.q1.trim() ? l.q1.trim().slice(0, 48) : cfg.quadrantLabels.q1,
-        q2: typeof l.q2 === 'string' && l.q2.trim() ? l.q2.trim().slice(0, 48) : cfg.quadrantLabels.q2,
-        q3: typeof l.q3 === 'string' && l.q3.trim() ? l.q3.trim().slice(0, 48) : cfg.quadrantLabels.q3,
-        q4: typeof l.q4 === 'string' && l.q4.trim() ? l.q4.trim().slice(0, 48) : cfg.quadrantLabels.q4,
-      };
-    }
+    cfg.lineOrientation = body.lineOrientation === 'vertical' ? 'vertical' : 'horizontal';
+    cfg.linePosition = Math.min(0.9, Math.max(0.1, Number(body.linePosition ?? cfg.linePosition)));
     cfg.updatedAt = new Date().toISOString();
     writeLocalStore(store);
     return cfg as T;
@@ -382,11 +365,11 @@ async function handleLocalApi<T>(path: string, init: RequestInit, token: string 
     const batchCode =
       typeof body.batchCode === 'string' && body.batchCode.trim()
         ? body.batchCode.trim().slice(0, 64)
-        : `BOX-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(Math.floor(Math.random() * 900) + 100)}`;
+        : `SESI-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(Math.floor(Math.random() * 900) + 100)}`;
     const hatcherySource =
       typeof body.hatcherySource === 'string' && body.hatcherySource.trim()
         ? body.hatcherySource.trim().slice(0, 80)
-        : 'Unit Penetasan A';
+        : 'Prosotan Jalur 1';
     const strain =
       typeof body.strain === 'string' && body.strain.trim()
         ? body.strain.trim().slice(0, 80)
@@ -412,10 +395,6 @@ async function handleLocalApi<T>(path: string, init: RequestInit, token: string 
       strain,
       targetCount,
       countedTotal: 0,
-      q1Count: 0,
-      q2Count: 0,
-      q3Count: 0,
-      q4Count: 0,
       avgConfidence: 0,
       status: 'active',
       notes,
@@ -431,7 +410,7 @@ async function handleLocalApi<T>(path: string, init: RequestInit, token: string 
   if (patchMatch && method === 'PATCH') {
     const id = Number(patchMatch[1]);
     const found = store.batches.find((b) => b.id === id && b.userId === user.id);
-    if (!found) throw new Error('Batch tidak ditemukan');
+    if (!found) throw new Error('Sesi tidak ditemukan');
     if (body.status === 'active' || body.status === 'completed' || body.status === 'flagged') {
       found.status = body.status;
       if (body.status === 'completed' && !found.completedAt) found.completedAt = new Date().toISOString();
@@ -461,11 +440,13 @@ async function handleLocalApi<T>(path: string, init: RequestInit, token: string 
     const cfg = getOrCreateLocalCameraConfig(store, user.id);
     const parsed = parseRecameraPayload(body, {
       confidenceThreshold: cfg.confidenceThreshold,
-      splitX: cfg.splitX,
-      splitY: cfg.splitY,
+      lineOrientation: cfg.lineOrientation,
+      linePosition: cfg.linePosition,
       coordFormat: body.coordFormat === 'topleft' ? 'topleft' : cfg.coordFormat,
     });
     if (!parsed) throw new Error('Payload deteksi tidak valid');
+
+    const crossedDelta = Math.max(0, Math.round(Number(body.crossedDelta ?? 0)));
 
     const activeBatch =
       store.batches
@@ -477,10 +458,6 @@ async function handleLocalApi<T>(path: string, init: RequestInit, token: string 
       userId: user.id,
       batchId: activeBatch ? activeBatch.id : null,
       totalCount: parsed.totalCount,
-      q1Count: parsed.q1Count,
-      q2Count: parsed.q2Count,
-      q3Count: parsed.q3Count,
-      q4Count: parsed.q4Count,
       avgConfidence: parsed.avgConfidence,
       inferenceMs: parsed.inferenceMs,
       fps: parsed.fps,
@@ -490,22 +467,33 @@ async function handleLocalApi<T>(path: string, init: RequestInit, token: string 
     };
     store.detectionSnapshots.push(snap);
     if (activeBatch) {
-      activeBatch.countedTotal = parsed.totalCount;
-      activeBatch.q1Count = parsed.q1Count;
-      activeBatch.q2Count = parsed.q2Count;
-      activeBatch.q3Count = parsed.q3Count;
-      activeBatch.q4Count = parsed.q4Count;
+      if (crossedDelta > 0) {
+        activeBatch.countedTotal += crossedDelta;
+      } else if (activeBatch.countedTotal === 0 && parsed.totalCount > 0) {
+        activeBatch.countedTotal = parsed.totalCount;
+      }
       activeBatch.avgConfidence = parsed.avgConfidence;
     }
 
     const targetCap = activeBatch ? activeBatch.targetCount : cfg.targetBoxCapacity;
-    if (parsed.totalCount > targetCap) {
+    const effectiveTotal = activeBatch ? activeBatch.countedTotal : parsed.totalCount;
+    if (effectiveTotal > targetCap) {
       store.alerts.push({
         id: store.seq.alert++,
         userId: user.id,
         severity: 'critical',
-        title: 'Kapasitas Kardus DOC Terlampaui',
-        message: `Terdeteksi ${parsed.totalCount} ekor DOC (target ${targetCap} ekor).`,
+        title: 'Target Sesi DOC Terlampaui',
+        message: `Total hitungan mencapai ${effectiveTotal} ekor DOC (target ${targetCap} ekor).`,
+        isRead: false,
+        createdAt: new Date().toISOString(),
+      });
+    } else if (parsed.totalCount >= 10) {
+      store.alerts.push({
+        id: store.seq.alert++,
+        userId: user.id,
+        severity: 'warning',
+        title: 'Kepadatan Tinggi di Prosotan',
+        message: `Terdeteksi ${parsed.totalCount} ekor sekaligus di jalur prosotan. Periksa kelancaran luncuran DOC.`,
         isRead: false,
         createdAt: new Date().toISOString(),
       });
@@ -535,7 +523,7 @@ async function handleLocalApi<T>(path: string, init: RequestInit, token: string 
       .filter((b) => new Date(b.startedAt) >= startOfDay)
       .reduce((sum, b) => sum + b.countedTotal, 0);
 
-    const dayMap = new Map<string, { label: string; total: number; q1: number; q2: number; q3: number; q4: number; samples: number }>();
+    const dayMap = new Map<string, { label: string; total: number; batches: number; samples: number }>();
     for (let i = 6; i >= 0; i--) {
       const d = new Date();
       d.setDate(d.getDate() - i);
@@ -543,10 +531,7 @@ async function handleLocalApi<T>(path: string, init: RequestInit, token: string 
       dayMap.set(key, {
         label: d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' }),
         total: 0,
-        q1: 0,
-        q2: 0,
-        q3: 0,
-        q4: 0,
+        batches: 0,
         samples: 0,
       });
     }
@@ -556,11 +541,19 @@ async function handleLocalApi<T>(path: string, init: RequestInit, token: string 
       const bucket = dayMap.get(k);
       if (bucket) {
         bucket.total += b.countedTotal;
-        bucket.q1 += b.q1Count;
-        bucket.q2 += b.q2Count;
-        bucket.q3 += b.q3Count;
-        bucket.q4 += b.q4Count;
+        bucket.batches += 1;
         bucket.samples += 1;
+      }
+    }
+
+    if (userBatches.length === 0 && userSnaps.length > 0) {
+      for (const s of userSnaps) {
+        const k = new Date(s.recordedAt).toISOString().slice(0, 10);
+        const bucket = dayMap.get(k);
+        if (bucket) {
+          bucket.total = Math.max(bucket.total, s.totalCount);
+          bucket.samples += 1;
+        }
       }
     }
 
@@ -655,9 +648,9 @@ export async function downloadSnapshotsCsv(
     const rows = store.detectionSnapshots
       .filter((s) => s.userId === user.id)
       .sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime());
-    const header = 'id,recorded_at,batch_id,total_count,q1_count,q2_count,q3_count,q4_count,avg_confidence_pct,inference_ms,fps,source\n';
+    const header = 'id,recorded_at,batch_id,total_count,avg_confidence_pct,inference_ms,fps,source\n';
     const lines = rows.map((r) =>
-      [r.id, r.recordedAt, r.batchId ?? '', r.totalCount, r.q1Count, r.q2Count, r.q3Count, r.q4Count, r.avgConfidence, r.inferenceMs, r.fps, r.source].join(','),
+      [r.id, r.recordedAt, r.batchId ?? '', r.totalCount, r.avgConfidence, r.inferenceMs, r.fps, r.source].join(','),
     );
     csvText = header + lines.join('\n');
   }

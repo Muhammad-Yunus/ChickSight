@@ -24,7 +24,7 @@ export default defineConfig(() => {
           name: 'ChickSight — Penghitung DOC',
           short_name: 'ChickSight',
           description:
-            'Pantau hitungan anak ayam DOC di 4 kuadran kardus langsung dari kamera secara otomatis.',
+            'Pantau dan hitung anak ayam DOC di jalur prosotan langsung dari kamera secara otomatis.',
           theme_color: '#facc15',
           background_color: '#f4f5f0',
           display: 'standalone',

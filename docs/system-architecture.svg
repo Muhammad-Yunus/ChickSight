@@ -1,8 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" width="1120" height="520" role="img" aria-label="ChickSight System Architecture">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" width="1120" height="520" role="img" aria-label="ChickSight Chute System Architecture">
   <defs>
     <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#f4f5f0"/>
       <stop offset="100%" stop-color="#eceee5"/>
+    </linearGradient>
+    <linearGradient id="chuteZone" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#facc15" stop-opacity="0.02"/>
+      <stop offset="100%" stop-color="#facc15" stop-opacity="0.18"/>
     </linearGradient>
     <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="125%">
       <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#0f172a" flood-opacity="0.07"/>
@@ -20,7 +24,7 @@
 
   <!-- Header -->
   <text x="44" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="22" font-weight="700" fill="#171717">ChickSight — System Architecture</text>
-  <text x="44" y="78" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="13" fill="#525252">Pure-Frontend React PWA + Full Node-RED Backend + Direct Edge Camera Stream</text>
+  <text x="44" y="78" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="13" fill="#525252">Pure-Frontend React PWA + Full Node-RED Backend + Direct Chute Edge Camera Stream</text>
 
   <!-- COLUMN 1: EDGE CAMERA -->
   <g filter="url(#cardShadow)">
@@ -28,21 +32,27 @@
   </g>
   <rect x="64" y="134" width="96" height="24" rx="12" fill="#facc15"/>
   <text x="112" y="150" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" font-weight="700" fill="#09090b">EDGE CAMERA</text>
-  <text x="64" y="186" font-family="Inter, -apple-system, sans-serif" font-size="17" font-weight="700" fill="#ffffff">Smart DOC Camera</text>
-  <text x="64" y="207" font-family="Inter, -apple-system, sans-serif" font-size="12" fill="#a3a3a3">4-Quadrant Cardboard Box</text>
+  <text x="64" y="186" font-family="Inter, -apple-system, sans-serif" font-size="17" font-weight="700" fill="#ffffff">Smart Chute Camera</text>
+  <text x="64" y="207" font-family="Inter, -apple-system, sans-serif" font-size="12" fill="#a3a3a3">Hatchery Slide / Prosotan DOC</text>
 
-  <!-- Mini 4-quadrant visual -->
+  <!-- Mini Chute / Counting Line Visual -->
   <rect x="64" y="226" width="250" height="106" rx="14" fill="#111318" stroke="#2e333d" stroke-width="1.5"/>
-  <line x1="189" y1="226" x2="189" y2="332" stroke="#facc15" stroke-width="1.5" stroke-dasharray="5 4"/>
-  <line x1="64" y1="279" x2="314" y2="279" stroke="#facc15" stroke-width="1.5" stroke-dasharray="5 4"/>
-  <text x="76" y="248" font-family="ui-monospace, monospace" font-size="11" font-weight="600" fill="#fde047">Q1 · TL</text>
-  <text x="200" y="248" font-family="ui-monospace, monospace" font-size="11" font-weight="600" fill="#fde047">Q2 · TR</text>
-  <text x="76" y="302" font-family="ui-monospace, monospace" font-size="11" font-weight="600" fill="#fde047">Q3 · BL</text>
-  <text x="200" y="302" font-family="ui-monospace, monospace" font-size="11" font-weight="600" fill="#fde047">Q4 · BR</text>
-  <rect x="114" y="246" width="22" height="18" rx="3" fill="none" stroke="#facc15" stroke-width="1.5"/>
-  <rect x="242" y="252" width="22" height="18" rx="3" fill="none" stroke="#facc15" stroke-width="1.5"/>
-  <rect x="130" y="294" width="22" height="18" rx="3" fill="none" stroke="#facc15" stroke-width="1.5"/>
-  <rect x="255" y="295" width="22" height="18" rx="3" fill="none" stroke="#facc15" stroke-width="1.5"/>
+  <!-- Chute side rails -->
+  <line x1="92" y1="226" x2="80" y2="332" stroke="#3f4654" stroke-width="2"/>
+  <line x1="286" y1="226" x2="298" y2="332" stroke="#3f4654" stroke-width="2"/>
+  <!-- Drop-off zone tint below line -->
+  <rect x="65" y="284" width="248" height="47" rx="12" fill="url(#chuteZone)"/>
+  <!-- Single Horizontal Counting Line -->
+  <line x1="64" y1="284" x2="314" y2="284" stroke="#facc15" stroke-width="2" stroke-dasharray="6 4"/>
+  <rect x="74" y="264" width="106" height="16" rx="6" fill="#09090b" fill-opacity="0.8"/>
+  <text x="80" y="275" font-family="ui-monospace, monospace" font-size="9.5" font-weight="700" fill="#fde047">GARIS HITUNG</text>
+  <!-- Slide Direction Arrow -->
+  <line x1="288" y1="238" x2="288" y2="274" stroke="#facc15" stroke-width="1.8" marker-end="url(#arrowYellow)"/>
+  <!-- Detected Chicks Above & Past Line -->
+  <rect x="132" y="242" width="24" height="20" rx="4" fill="none" stroke="#a3e635" stroke-width="1.5"/>
+  <rect x="196" y="250" width="24" height="20" rx="4" fill="none" stroke="#a3e635" stroke-width="1.5"/>
+  <rect x="148" y="295" width="26" height="22" rx="4" fill="#facc15" fill-opacity="0.16" stroke="#facc15" stroke-width="1.8"/>
+  <rect x="218" y="298" width="26" height="22" rx="4" fill="#facc15" fill-opacity="0.16" stroke="#facc15" stroke-width="1.8"/>
 
   <text x="64" y="362" font-family="ui-monospace, monospace" font-size="11" fill="#e5e5e5">• ws://&lt;ip&gt;:8090 (JSON + JPEG Frame)</text>
   <text x="64" y="382" font-family="ui-monospace, monospace" font-size="11" fill="#a3a3a3">• AP Mode Default: 192.168.42.1</text>
@@ -61,7 +71,7 @@
   <text x="448" y="259" font-family="ui-monospace, monospace" font-size="10.5" fill="#737373">/api/auth/* · /api/batches · /api/camera</text>
 
   <rect x="435" y="276" width="250" height="44" rx="12" fill="#fafafa" stroke="#e5e5e5"/>
-  <text x="448" y="295" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#171717">Telemetry, Alerts &amp; CSV</text>
+  <text x="448" y="295" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#171717">Line-Crossing, Alerts &amp; CSV</text>
   <text x="448" y="311" font-family="ui-monospace, monospace" font-size="10.5" fill="#737373">/api/dashboard · /api/snapshots · /ws/live</text>
 
   <rect x="435" y="328" width="120" height="62" rx="12" fill="#fefce8" stroke="#fde047"/>
@@ -84,8 +94,8 @@
   <text x="806" y="207" font-family="Inter, -apple-system, sans-serif" font-size="12" fill="#737373">Zero Node/Express Server Required</text>
 
   <rect x="806" y="224" width="250" height="44" rx="12" fill="#fafafa" stroke="#e5e5e5"/>
-  <text x="819" y="243" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#171717">Live Canvas &amp; Bento Telemetry</text>
-  <text x="819" y="259" font-family="ui-monospace, monospace" font-size="10.5" fill="#737373">Object-Contain Overlay · Q1-Q4 Cards</text>
+  <text x="819" y="243" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#171717">Live Chute Canvas &amp; Bento</text>
+  <text x="819" y="259" font-family="ui-monospace, monospace" font-size="10.5" fill="#737373">Counting Line · Track Cross Accumulator</text>
 
   <rect x="806" y="276" width="250" height="44" rx="12" fill="#fafafa" stroke="#e5e5e5"/>
   <text x="819" y="295" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#171717">Auto-Pair &amp; AI Sidebar Chat</text>

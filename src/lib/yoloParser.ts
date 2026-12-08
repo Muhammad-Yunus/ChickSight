@@ -1,4 +1,4 @@
-export type QuadrantId = 'Q1' | 'Q2' | 'Q3' | 'Q4';
+import type { LineOrientation } from '../types';
 
 export interface ParsedBox {
   /** Normalized top-left x in [0, 1] */
@@ -13,16 +13,14 @@ export interface ParsedBox {
   conf: number;
   label: string;
   trackId?: string | number;
-  quadrant: QuadrantId;
+  /** Whether the chick center has passed the chute counting line */
+  pastLine: boolean;
 }
 
 export interface ParsedDetectionFrame {
   boxes: ParsedBox[];
   totalCount: number;
-  q1Count: number;
-  q2Count: number;
-  q3Count: number;
-  q4Count: number;
+  inZoneCount: number;
   avgConfidence: number;
   inferenceMs: number;
   fps: number;
@@ -35,8 +33,8 @@ export interface ParsedDetectionFrame {
 
 export interface ParseOptions {
   confidenceThreshold?: number;
-  splitX?: number;
-  splitY?: number;
+  lineOrientation?: LineOrientation;
+  linePosition?: number;
   coordFormat?: 'center' | 'topleft';
   defaultFrameWidth?: number;
   defaultFrameHeight?: number;
@@ -47,28 +45,9 @@ function clamp01(val: number): number {
   return Math.max(0, Math.min(1, val));
 }
 
-function assignQuadrant(cx: number, cy: number, splitX: number, splitY: number): QuadrantId {
-  if (cx < splitX && cy < splitY) return 'Q1';
-  if (cx >= splitX && cy < splitY) return 'Q2';
-  if (cx < splitX && cy >= splitY) return 'Q3';
-  return 'Q4';
-}
-
 /**
- * Parses live JSON payloads from Seeed Studio reCamera WebSocket (port 8090) & SSCMA/Node-RED nodes.
- * Supports official template payload:
- * {
- *   data: {
- *     resolution: [width, height],
- *     image: "<base64_jpeg>",
- *     boxes: [[cx, cy, w, h, score_0_to_100, classIdx], ...],
- *     labels: ["doc", ...],
- *     tracks: [id, ...],
- *     segments: [[[cx, cy, w, h, score, classIdx], polygon], ...],
- *     keypoints: [[[cx, cy, w, h, score, classIdx], points], ...],
- *     perf: [pre, infer, post]
- *   }
- * }
+ * Parses live JSON payloads from edge camera WebSocket (port 8090) & Node-RED frames
+ * for chute/slide DOC counting along a single counting line.
  */
 export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): ParsedDetectionFrame | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -80,11 +59,10 @@ export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): Par
       : root;
 
   const threshold = clamp01(opts.confidenceThreshold ?? 0.45);
-  const splitX = clamp01(opts.splitX ?? 0.5);
-  const splitY = clamp01(opts.splitY ?? 0.5);
+  const lineOrientation: LineOrientation = opts.lineOrientation === 'vertical' ? 'vertical' : 'horizontal';
+  const linePosition = clamp01(opts.linePosition ?? 0.55);
   const coordFormat = opts.coordFormat ?? 'center';
 
-  // Prefer official reCamera `resolution: [width, height]` array
   const resArr = Array.isArray(data.resolution)
     ? data.resolution
     : Array.isArray(root.resolution)
@@ -141,7 +119,6 @@ export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): Par
       ? root.tracks
       : null;
 
-  // Extract performance metrics from SSCMA perf [preprocess, infer, postprocess]
   let inferenceMs = 0;
   const perf = data.perf ?? root.perf;
   if (Array.isArray(perf) && perf.length >= 2) {
@@ -167,10 +144,7 @@ export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): Par
   const missingImage = !imageBase64 && Boolean(resArr);
 
   const parsedBoxes: ParsedBox[] = [];
-  let q1Count = 0;
-  let q2Count = 0;
-  let q3Count = 0;
-  let q4Count = 0;
+  let inZoneCount = 0;
   let confSum = 0;
 
   for (let i = 0; i < rawList.length; i++) {
@@ -224,11 +198,9 @@ export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): Par
     }
 
     if (![rx, ry, rw, rh, conf].every(Number.isFinite)) continue;
-    // Normalize percentage scores (0..100) to 0..1
     if (conf > 1 && conf <= 100) conf = conf / 100;
     if (conf < threshold) continue;
 
-    // Detect pixel coordinates vs normalized 0..1 coordinates
     const isPixel = rx > 1.5 || ry > 1.5 || rw > 1.5 || rh > 1.5;
     const nx = isPixel ? rx / frameWidth : rx;
     const ny = isPixel ? ry / frameHeight : ry;
@@ -252,11 +224,9 @@ export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): Par
       cy = clamp01(topLeftY + nh / 2);
     }
 
-    const quadrant = assignQuadrant(cx, cy, splitX, splitY);
-    if (quadrant === 'Q1') q1Count++;
-    else if (quadrant === 'Q2') q2Count++;
-    else if (quadrant === 'Q3') q3Count++;
-    else q4Count++;
+    const axisPos = lineOrientation === 'vertical' ? cx : cy;
+    const pastLine = axisPos >= linePosition;
+    if (pastLine) inZoneCount++;
 
     confSum += conf;
     parsedBoxes.push({
@@ -267,7 +237,7 @@ export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): Par
       conf: Number(conf.toFixed(4)),
       label: label.slice(0, 32),
       trackId,
-      quadrant,
+      pastLine,
     });
   }
 
@@ -277,10 +247,7 @@ export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): Par
   return {
     boxes: parsedBoxes,
     totalCount,
-    q1Count,
-    q2Count,
-    q3Count,
-    q4Count,
+    inZoneCount,
     avgConfidence,
     inferenceMs,
     fps,

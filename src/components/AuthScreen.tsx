@@ -159,7 +159,7 @@ export function AuthScreen({ darkMode, onToggleDark }: AuthScreenProps) {
             <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1.5">
               {hasUsers === false
                 ? 'Pengguna pertama otomatis menjadi pengelola utama sistem penghitung anak ayam DOC.'
-                : 'Pantau hitungan anak ayam DOC di 4 kuadran kardus langsung dari kamera.'}
+                : 'Pantau hitungan anak ayam DOC di jalur prosotan langsung dari kamera.'}
             </p>
           </div>
 

@@ -1,6 +1,6 @@
 {
   "name": "ChickSight DOC",
-  "description": "Production-grade YOLO DOC chick counter for 4-quadrant hatchery boxes with live reCamera WebSocket and MJPEG telemetry.",
+  "description": "Real-time Day-Old Chick (DOC) counter monitoring chicks sliding down a hatchery chute with live edge camera WebSocket telemetry.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

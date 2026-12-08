@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowRight,
   Camera,
   Check,
   CheckCircle2,
@@ -21,6 +23,7 @@ import type {
   DetectionSnapshot,
   DiscoveredCameraClient,
   DocBatch,
+  LineOrientation,
 } from '../types';
 
 export function CameraCalibrationView({
@@ -53,12 +56,8 @@ export function CameraCalibrationView({
     wsUrl: config.wsUrl,
     mjpegUrl: config.mjpegUrl,
     coordFormat: config.coordFormat,
-    splitX: config.splitX,
-    splitY: config.splitY,
-    q1: config.quadrantLabels.q1,
-    q2: config.quadrantLabels.q2,
-    q3: config.quadrantLabels.q3,
-    q4: config.quadrantLabels.q4,
+    lineOrientation: config.lineOrientation,
+    linePosition: config.linePosition,
   });
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -70,12 +69,8 @@ export function CameraCalibrationView({
       wsUrl: config.wsUrl,
       mjpegUrl: config.mjpegUrl,
       coordFormat: config.coordFormat,
-      splitX: config.splitX,
-      splitY: config.splitY,
-      q1: config.quadrantLabels.q1,
-      q2: config.quadrantLabels.q2,
-      q3: config.quadrantLabels.q3,
-      q4: config.quadrantLabels.q4,
+      lineOrientation: config.lineOrientation,
+      linePosition: config.linePosition,
     });
   }, [config]);
 
@@ -84,7 +79,7 @@ export function CameraCalibrationView({
     const candidates: Array<{ ip: string; name: string; mode: 'ap' | 'lan'; signalNote: string }> = [
       {
         ip: '192.168.42.1',
-        name: 'Kamera Kandang (Hotspot Kamera)',
+        name: 'Kamera Prosotan (Hotspot Kamera)',
         mode: 'ap',
         signalNote: 'Terhubung langsung ke Hotspot Kamera (AP)',
       },
@@ -93,7 +88,7 @@ export function CameraCalibrationView({
     if (host && host !== 'localhost' && host !== '127.0.0.1' && host !== '192.168.42.1') {
       candidates.push({
         ip: host,
-        name: `Kamera Kandang (${host})`,
+        name: `Kamera Prosotan (${host})`,
         mode: 'lan',
         signalNote: `Kamera di host saat ini · ${host}`,
       });
@@ -199,7 +194,7 @@ export function CameraCalibrationView({
               name: device.name,
               wsUrl: device.wsUrl,
               mjpegUrl: device.mjpegUrl,
-              modelName: 'Deteksi DOC',
+              modelName: 'Deteksi DOC Prosotan',
               coordFormat: 'center',
             }),
           })
@@ -209,7 +204,7 @@ export function CameraCalibrationView({
           });
       onSaved(updated);
       onReconnectDirectWs();
-      setStatusMsg(`Terhubung! Kamera "${updated.name}" siap menghitung anak ayam.`);
+      setStatusMsg(`Terhubung! Kamera "${updated.name}" siap menghitung anak ayam di prosotan.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menghubungkan kamera');
     } finally {
@@ -230,21 +225,15 @@ export function CameraCalibrationView({
           name: form.name,
           wsUrl: form.wsUrl,
           mjpegUrl: form.mjpegUrl,
-          modelName: 'Deteksi DOC',
+          modelName: 'Deteksi DOC Prosotan',
           coordFormat: form.coordFormat,
-          splitX: Number(form.splitX),
-          splitY: Number(form.splitY),
-          quadrantLabels: {
-            q1: form.q1,
-            q2: form.q2,
-            q3: form.q3,
-            q4: form.q4,
-          },
+          lineOrientation: form.lineOrientation,
+          linePosition: Number(form.linePosition),
         }),
       });
       onSaved(updated);
       onReconnectDirectWs();
-      setStatusMsg('Pengaturan kamera dan garis pembagi 4 bagian berhasil disimpan.');
+      setStatusMsg('Pengaturan kamera dan garis hitung prosotan berhasil disimpan.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan');
     } finally {
@@ -253,16 +242,17 @@ export function CameraCalibrationView({
   };
 
   const isCameraConfigured = Boolean(config.wsUrl || config.mjpegUrl);
+  const isVertical = form.lineOrientation === 'vertical';
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-      {/* LEFT: Tuya-Style Camera Pairing */}
+      {/* LEFT: Tuya-Style Camera Pairing + Node-RED Server */}
       <div className="lg:col-span-7 space-y-5">
         <div className="rounded-[24px] bg-white dark:bg-[#181b21] p-5 sm:p-6 shadow-[0_2px_16px_-2px_rgba(0,0,0,0.04)] space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-                Hubungkan Kamera Kandang
+                Hubungkan Kamera Prosotan
               </h2>
               <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
                 Pindai kamera otomatis di jaringan Wi-Fi atau hotspot bawaan kamera.
@@ -291,7 +281,7 @@ export function CameraCalibrationView({
             </div>
           )}
 
-          {/* Tuya-style Radar Scanner Visual */}
+          {/* Radar Scanner Visual */}
           <div className="rounded-2xl bg-neutral-50 dark:bg-[#111318] border border-neutral-200/70 dark:border-neutral-800 p-5 flex flex-col sm:flex-row items-center gap-5">
             <div className="relative w-24 h-24 shrink-0 flex items-center justify-center">
               {scanning && (
@@ -326,7 +316,7 @@ export function CameraCalibrationView({
                     : 'Belum ada kamera ditemukan di jaringan'}
               </div>
               <ol className="text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
-                <li>1. Pastikan kamera menyala di atas kardus anak ayam.</li>
+                <li>1. Arahkan kamera menghadap jalur prosotan anak ayam.</li>
                 <li>2. Sambungkan HP/komputer ke Wi-Fi yang sama atau ke Wi-Fi bawaan kamera, lalu ketuk perangkat di bawah.</li>
               </ol>
             </div>
@@ -402,7 +392,7 @@ export function CameraCalibrationView({
                   Kamera belum terdeteksi secara otomatis.
                 </p>
                 <p className="text-[11px] text-neutral-500 dark:text-neutral-400 max-w-md mx-auto leading-relaxed">
-                  Periksa apakah perangkat ini sudah tersambung ke Wi-Fi kandang atau ke hotspot bawaan kamera, lalu tekan Pindai Ulang.
+                  Periksa apakah perangkat ini sudah tersambung ke Wi-Fi yang sama atau hotspot bawaan kamera, lalu tekan Pindai Ulang.
                 </p>
               </div>
             ) : null}
@@ -444,7 +434,7 @@ export function CameraCalibrationView({
             )}
           </div>
 
-          {/* Discreet Manual Fallback Accordion (hidden by default) */}
+          {/* Discreet Manual Fallback Accordion */}
           <div className="border-t border-neutral-100 dark:border-neutral-800 pt-3">
             <button
               type="button"
@@ -617,71 +607,107 @@ export function CameraCalibrationView({
         </div>
       </div>
 
-      {/* RIGHT: Interactive 4-Quadrant Calibration Preview */}
+      {/* RIGHT: Interactive Chute Counting Line Calibration Preview */}
       <form
         onSubmit={handleSaveCalibration}
         className="lg:col-span-5 rounded-[24px] bg-white dark:bg-[#181b21] p-5 sm:p-6 shadow-[0_2px_16px_-2px_rgba(0,0,0,0.04)] flex flex-col justify-between gap-4"
       >
         <div>
           <h3 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-            Atur Garis 4 Sekat Kardus
+            Atur Garis Hitung Prosotan
           </h3>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-            Geser garis kuning agar pas dengan 4 bagian sekat di dalam kardus anak ayam.
+            Geser garis kuning agar tepat memotong lintasan anak ayam yang meluncur turun di prosotan.
           </p>
         </div>
 
+        {/* Chute Simulation Preview */}
         <div className="relative aspect-video rounded-2xl bg-[#14171c] overflow-hidden border border-neutral-200 dark:border-neutral-800">
-          <div
-            style={{ left: `${form.splitX * 100}%` }}
-            className="absolute top-0 bottom-0 w-0.5 bg-yellow-400/85"
-          />
-          <div
-            style={{ top: `${form.splitY * 100}%` }}
-            className="absolute left-0 right-0 h-0.5 bg-yellow-400/85"
-          />
-          <div className="absolute top-2 left-2 px-2 py-1 rounded bg-black/60 text-[10px] font-mono text-yellow-300">
-            Q1: {form.q1}
+          {/* Shaded pass zone */}
+          {isVertical ? (
+            <div
+              style={{ left: `${form.linePosition * 100}%`, right: 0 }}
+              className="absolute top-0 bottom-0 bg-yellow-400/10"
+            />
+          ) : (
+            <div
+              style={{ top: `${form.linePosition * 100}%`, bottom: 0 }}
+              className="absolute left-0 right-0 bg-yellow-400/10"
+            />
+          )}
+
+          {/* Slide flow direction cue */}
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-35">
+            {isVertical ? (
+              <ArrowRight className="w-10 h-10 text-yellow-300" />
+            ) : (
+              <ArrowDown className="w-10 h-10 text-yellow-300" />
+            )}
           </div>
-          <div className="absolute top-2 right-2 px-2 py-1 rounded bg-black/60 text-[10px] font-mono text-yellow-300">
-            Q2: {form.q2}
+
+          {/* Counting Line */}
+          {isVertical ? (
+            <div
+              style={{ left: `${form.linePosition * 100}%` }}
+              className="absolute top-0 bottom-0 w-0.5 bg-yellow-400 shadow-[0_0_10px_rgba(250,204,21,0.75)]"
+            />
+          ) : (
+            <div
+              style={{ top: `${form.linePosition * 100}%` }}
+              className="absolute left-0 right-0 h-0.5 bg-yellow-400 shadow-[0_0_10px_rgba(250,204,21,0.75)]"
+            />
+          )}
+
+          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-black/65 text-[10px] font-mono text-yellow-300">
+            Garis Hitung · {Math.round(form.linePosition * 100)}%
           </div>
-          <div className="absolute bottom-2 left-2 px-2 py-1 rounded bg-black/60 text-[10px] font-mono text-yellow-300">
-            Q3: {form.q3}
-          </div>
-          <div className="absolute bottom-2 right-2 px-2 py-1 rounded bg-black/60 text-[10px] font-mono text-yellow-300">
-            Q4: {form.q4}
+          <div className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-md bg-black/65 text-[10px] font-mono text-neutral-300">
+            Zona Terhitung
           </div>
         </div>
 
-        <div className="space-y-3">
+        <div className="space-y-4">
           <div>
-            <div className="flex justify-between text-xs mb-1">
-              <span className="text-neutral-600 dark:text-neutral-300">Garis Tegak (Kiri - Kanan)</span>
-              <span className="font-mono font-semibold tabular-nums">{Math.round(form.splitX * 100)}%</span>
+            <span className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1.5">
+              Arah Garis Hitung Prosotan
+            </span>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { id: 'horizontal', label: 'Mendatar (Atas ↓ Bawah)' },
+                  { id: 'vertical', label: 'Tegak (Kiri → Kanan)' },
+                ] as Array<{ id: LineOrientation; label: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setForm({ ...form, lineOrientation: opt.id })}
+                  className={`h-10 px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                    form.lineOrientation === opt.id
+                      ? 'bg-yellow-400 border-yellow-400 text-neutral-950'
+                      : 'bg-neutral-50 dark:bg-[#111318] border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
-            <input
-              type="range"
-              min="0.15"
-              max="0.85"
-              step="0.01"
-              value={form.splitX}
-              onChange={(e) => setForm({ ...form, splitX: Number(e.target.value) })}
-              className="w-full accent-yellow-500"
-            />
           </div>
+
           <div>
             <div className="flex justify-between text-xs mb-1">
-              <span className="text-neutral-600 dark:text-neutral-300">Garis Datar (Atas - Bawah)</span>
-              <span className="font-mono font-semibold tabular-nums">{Math.round(form.splitY * 100)}%</span>
+              <span className="text-neutral-600 dark:text-neutral-300">
+                Posisi Garis Hitung ({isVertical ? 'Kiri - Kanan' : 'Atas - Bawah'})
+              </span>
+              <span className="font-mono font-semibold tabular-nums">{Math.round(form.linePosition * 100)}%</span>
             </div>
             <input
               type="range"
               min="0.15"
               max="0.85"
               step="0.01"
-              value={form.splitY}
-              onChange={(e) => setForm({ ...form, splitY: Number(e.target.value) })}
+              value={form.linePosition}
+              onChange={(e) => setForm({ ...form, linePosition: Number(e.target.value) })}
               className="w-full accent-yellow-500"
             />
           </div>
@@ -692,7 +718,7 @@ export function CameraCalibrationView({
           disabled={saving}
           className="w-full h-10 rounded-full bg-[#facc15] hover:bg-[#fde047] text-neutral-950 text-xs font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
         >
-          {saving ? 'Menyimpan...' : 'Simpan Posisi Sekat'}
+          {saving ? 'Menyimpan...' : 'Simpan Garis Hitung'}
         </button>
       </form>
     </div>
@@ -712,7 +738,7 @@ export function BatchesView({
 }) {
   const { apiFetch } = useAuth();
   const [batchCode, setBatchCode] = useState('');
-  const [hatcherySource, setHatcherySource] = useState('Unit Penetasan A');
+  const [hatcherySource, setHatcherySource] = useState('Prosotan Jalur 1');
   const [strain, setStrain] = useState('Broiler Cobb 500');
   const [targetCount, setTargetCount] = useState(defaultCapacity);
   const [creating, setCreating] = useState(false);
@@ -769,7 +795,7 @@ export function BatchesView({
       >
         <div>
           <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1">
-            Kode Kardus
+            Kode Sesi
           </label>
           <input
             type="text"
@@ -781,7 +807,7 @@ export function BatchesView({
         </div>
         <div>
           <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1">
-            Asal Penetasan
+            Jalur Prosotan
           </label>
           <input
             type="text"
@@ -803,7 +829,7 @@ export function BatchesView({
         </div>
         <div>
           <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1">
-            Target Ekor / Kardus
+            Target Ekor / Sesi
           </label>
           <input
             type="number"
@@ -820,17 +846,17 @@ export function BatchesView({
           className="h-11 md:h-10 px-4 rounded-full bg-[#facc15] hover:bg-[#fde047] text-neutral-950 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          <span>{creating ? 'Membuat...' : 'Mulai Kardus Baru'}</span>
+          <span>{creating ? 'Membuat...' : 'Mulai Sesi Baru'}</span>
         </button>
       </form>
 
       <div className="rounded-[24px] bg-white dark:bg-[#181b21] p-4 sm:p-6 shadow-[0_2px_16px_-2px_rgba(0,0,0,0.04)]">
         <h3 className="text-base font-semibold text-neutral-900 dark:text-neutral-100 mb-4">
-          Riwayat Kardus DOC
+          Riwayat Sesi Penghitungan DOC
         </h3>
         {filtered.length === 0 ? (
           <p className="text-sm text-neutral-500 py-8 text-center">
-            Belum ada kardus DOC tercatat. Tambahkan kardus baru di atas untuk mulai merekam hitungan 4 kuadran.
+            Belum ada sesi penghitungan tercatat. Mulai sesi baru di atas untuk mencatat hasil hitungan prosotan.
           </p>
         ) : (
           <>
@@ -863,33 +889,16 @@ export function BatchesView({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-4 gap-2 text-center">
-                    {[
-                      { label: 'Q1', val: b.q1Count },
-                      { label: 'Q2', val: b.q2Count },
-                      { label: 'Q3', val: b.q3Count },
-                      { label: 'Q4', val: b.q4Count },
-                    ].map((q) => (
-                      <div
-                        key={q.label}
-                        className="rounded-xl bg-white dark:bg-[#181b21] py-1.5 px-2"
-                      >
-                        <div className="text-[10px] text-neutral-400">{q.label}</div>
-                        <div className="font-mono text-xs font-semibold tabular-nums">{q.val}</div>
-                      </div>
-                    ))}
-                  </div>
-
                   <div className="flex items-center justify-between pt-1 border-t border-neutral-200/60 dark:border-neutral-800">
                     <div className="text-xs font-mono font-semibold tabular-nums">
-                      Total: {b.countedTotal} / {b.targetCount}
+                      Total: {b.countedTotal} / {b.targetCount} ekor
                     </div>
                     <div className="flex items-center gap-1">
                       {b.status === 'active' ? (
                         <button
                           type="button"
                           onClick={() => void handleStatus(b.id, 'completed')}
-                          title="Selesaikan Kardus"
+                          title="Selesaikan Sesi"
                           className="min-w-[44px] min-h-[44px] rounded-xl hover:bg-neutral-200/60 dark:hover:bg-neutral-800 flex items-center justify-center text-neutral-600 dark:text-neutral-300 cursor-pointer"
                         >
                           <CheckCircle2 className="w-4 h-4" />
@@ -907,7 +916,7 @@ export function BatchesView({
                       <button
                         type="button"
                         onClick={() => void handleDelete(b.id)}
-                        title="Hapus Kardus"
+                        title="Hapus Sesi"
                         className="min-w-[44px] min-h-[44px] rounded-xl hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center justify-center text-red-500 cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -923,13 +932,10 @@ export function BatchesView({
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
                   <tr className="border-b border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500">
-                    <th className="py-2.5 pr-4 font-medium">Kode Kardus</th>
-                    <th className="py-2.5 px-3 font-medium">Asal / Jenis</th>
-                    <th className="py-2.5 px-3 font-medium text-right">Q1</th>
-                    <th className="py-2.5 px-3 font-medium text-right">Q2</th>
-                    <th className="py-2.5 px-3 font-medium text-right">Q3</th>
-                    <th className="py-2.5 px-3 font-medium text-right">Q4</th>
-                    <th className="py-2.5 px-3 font-medium text-right">Total / Target</th>
+                    <th className="py-2.5 pr-4 font-medium">Kode Sesi</th>
+                    <th className="py-2.5 px-3 font-medium">Jalur / Jenis</th>
+                    <th className="py-2.5 px-3 font-medium text-right">Terhitung / Target</th>
+                    <th className="py-2.5 px-3 font-medium text-right">Akurasi</th>
                     <th className="py-2.5 px-3 font-medium">Status</th>
                     <th className="py-2.5 pl-3 font-medium text-right">Aksi</th>
                   </tr>
@@ -946,12 +952,11 @@ export function BatchesView({
                       <td className="py-3 px-3 text-xs text-neutral-500">
                         {b.hatcherySource} · {b.strain}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums">{b.q1Count}</td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums">{b.q2Count}</td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums">{b.q3Count}</td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums">{b.q4Count}</td>
                       <td className="py-3 px-3 text-right font-mono font-semibold tabular-nums">
                         {b.countedTotal} / {b.targetCount}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums">
+                        {b.avgConfidence > 0 ? `${b.avgConfidence.toFixed(1)}%` : '—'}
                       </td>
                       <td className="py-3 px-3 text-xs">
                         <span
@@ -972,7 +977,7 @@ export function BatchesView({
                             <button
                               type="button"
                               onClick={() => void handleStatus(b.id, 'completed')}
-                              title="Selesaikan Kardus"
+                              title="Selesaikan Sesi"
                               className="p-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer"
                             >
                               <CheckCircle2 className="w-4 h-4" />
@@ -990,7 +995,7 @@ export function BatchesView({
                           <button
                             type="button"
                             onClick={() => void handleDelete(b.id)}
-                            title="Hapus Kardus"
+                            title="Hapus Sesi"
                             className="p-1.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30 text-red-500 cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -1036,7 +1041,7 @@ export function ThresholdsView({
         }),
       });
       onSaved(updated);
-      setSavedMsg('Pengaturan hitungan dan kapasitas kardus berhasil disimpan.');
+      setSavedMsg('Pengaturan hitungan dan target sesi prosotan berhasil disimpan.');
     } finally {
       setSaving(false);
     }
@@ -1049,10 +1054,10 @@ export function ThresholdsView({
     >
       <div>
         <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-          Pengaturan Hitungan & Kapasitas Kardus DOC
+          Pengaturan Hitungan & Target Prosotan DOC
         </h2>
         <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
-          Atur kepekaan kamera saat mengenali anak ayam serta batas kapasitas per kardus untuk peringatan otomatis.
+          Atur kepekaan kamera saat mengenali anak ayam yang meluncur serta target hitungan per sesi atau wadah penampung.
         </p>
       </div>
 
@@ -1084,18 +1089,18 @@ export function ThresholdsView({
 
       <div>
         <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-200 mb-1.5">
-          Target Kapasitas per Kardus DOC (4 Kuadran)
+          Target Ekor per Sesi / Wadah Penampung
         </label>
         <input
           type="number"
-          min={4}
+          min={1}
           max={2000}
           value={targetBoxCapacity}
           onChange={(e) => setTargetBoxCapacity(Number(e.target.value))}
           className="w-48 h-10 px-3.5 rounded-xl bg-neutral-50 dark:bg-[#111318] border border-neutral-200 dark:border-neutral-800 text-sm font-mono tabular-nums"
         />
         <p className="text-xs text-neutral-400 mt-1.5">
-          Kapasitas ideal per kuadran otomatis dihitung: {Math.round(targetBoxCapacity / 4)} ekor / kuadran.
+          Peringatan otomatis muncul ketika jumlah DOC melewati target sesi ini.
         </p>
       </div>
 
@@ -1142,7 +1147,7 @@ export function DetectionLogsView({
             Riwayat Hitungan Kamera
           </h2>
           <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            Rekaman otomatis dari kamera saat menghitung DOC maupun hasil simpan operator.
+            Rekaman otomatis dari kamera prosotan saat menghitung DOC maupun hasil simpan operator.
           </p>
         </div>
         <button
@@ -1177,7 +1182,7 @@ export function DetectionLogsView({
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-[11px] font-mono text-neutral-500 tabular-nums">
-                  <span>Q1:{s.q1Count} · Q2:{s.q2Count} · Q3:{s.q3Count} · Q4:{s.q4Count}</span>
+                  <span>{formatSource(s.source)}</span>
                   <span>Akurasi {s.avgConfidence.toFixed(0)}% · {s.inferenceMs.toFixed(0)}ms</span>
                 </div>
               </div>
@@ -1191,11 +1196,7 @@ export function DetectionLogsView({
                 <tr className="border-b border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500">
                   <th className="py-2.5 pr-4 font-medium">Waktu</th>
                   <th className="py-2.5 px-3 font-medium">Sumber</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Q1</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Q2</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Q3</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Q4</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Total</th>
+                  <th className="py-2.5 px-3 font-medium text-right">Terdeteksi (ekor)</th>
                   <th className="py-2.5 px-3 font-medium text-right">Akurasi</th>
                   <th className="py-2.5 pl-3 font-medium text-right">Kecepatan</th>
                 </tr>
@@ -1210,10 +1211,6 @@ export function DetectionLogsView({
                       {new Date(s.recordedAt).toLocaleString('id-ID')}
                     </td>
                     <td className="py-2.5 px-3 text-xs text-neutral-500">{formatSource(s.source)}</td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{s.q1Count}</td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{s.q2Count}</td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{s.q3Count}</td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{s.q4Count}</td>
                     <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums">
                       {s.totalCount}
                     </td>

@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
+  ArrowDownToLine,
   Bell,
   Bird,
   Calendar,
   Camera,
+  CheckCircle2,
   Download,
   FileText,
-  Grid2x2,
   Home,
   LogOut,
   Moon,
@@ -15,6 +17,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
+  Target,
   Video,
   X,
 } from 'lucide-react';
@@ -24,7 +27,7 @@ import {
   BatchTrendCard,
   ConfidenceTimelineCard,
   InferencePerformanceCard,
-  QuadrantCard,
+  MetricCard,
   TodayThroughputCard,
 } from './components/DashboardCharts';
 import { LiveCameraHero } from './components/LiveCameraHero';
@@ -62,12 +65,12 @@ function DashboardShell() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [liveFrame, setLiveFrame] = useState<LiveDetectionState | null>(null);
+  const [sessionCrossedCount, setSessionCrossedCount] = useState(0);
   const [wsConnected, setWsConnected] = useState(false);
   const [directWsConnected, setDirectWsConnected] = useState(false);
   const [directWsError, setDirectWsError] = useState<string | null>(null);
   const [directWsTrigger, setDirectWsTrigger] = useState(0);
 
-  const [selectedQuadrant, setSelectedQuadrant] = useState<'Q1' | 'Q2' | 'Q3' | 'Q4' | null>(null);
   const [savingSnapshot, setSavingSnapshot] = useState(false);
 
   const [aiChatOpen, setAiChatOpen] = useState(false);
@@ -75,6 +78,15 @@ function DashboardShell() {
   const [accountOpen, setAccountOpen] = useState(false);
 
   const directWsRef = useRef<WebSocket | null>(null);
+  const trackHistoryRef = useRef<{
+    batchId: number | null;
+    tracks: Map<string, { prevAxis: number; counted: boolean }>;
+    pendingDelta: number;
+  }>({
+    batchId: null,
+    tracks: new Map(),
+    pendingDelta: 0,
+  });
 
   useEffect(() => {
     const root = document.documentElement;
@@ -152,7 +164,24 @@ function DashboardShell() {
     };
   }, [token, user, backendMode, nodeRedUrl]);
 
-  // 2. Direct Browser WebSocket to reCamera (port 8090 binary ArrayBuffer or JSON text)
+  // Reset local track crossing accumulator when active session changes
+  const activeBatchId = dashboard?.activeBatch?.id ?? null;
+  const activeBatchCounted = dashboard?.activeBatch?.countedTotal ?? 0;
+
+  useEffect(() => {
+    if (trackHistoryRef.current.batchId !== activeBatchId) {
+      trackHistoryRef.current = {
+        batchId: activeBatchId,
+        tracks: new Map(),
+        pendingDelta: 0,
+      };
+      setSessionCrossedCount(activeBatchCounted);
+    } else {
+      setSessionCrossedCount((prev) => Math.max(prev, activeBatchCounted));
+    }
+  }, [activeBatchId, activeBatchCounted]);
+
+  // 2. Direct Browser WebSocket to edge camera (port 8090 binary ArrayBuffer or JSON text)
   const cameraConfig = dashboard?.cameraConfig ?? null;
   const lastAutoSyncRef = useRef<number>(0);
 
@@ -224,17 +253,59 @@ function DashboardShell() {
             const raw = JSON.parse(textPayload);
             const parsed = parseRecameraPayload(raw, {
               confidenceThreshold: cameraConfig.confidenceThreshold,
-              splitX: cameraConfig.splitX,
-              splitY: cameraConfig.splitY,
+              lineOrientation: cameraConfig.lineOrientation,
+              linePosition: cameraConfig.linePosition,
               coordFormat: cameraConfig.coordFormat,
             });
             if (parsed) {
-              setLiveFrame({ ...parsed, source: 'recamera_ws' });
+              // Track line-crossing events along the chute counting line
+              let newlyCrossed = 0;
+              const linePos = cameraConfig.linePosition ?? 0.55;
+              const isVertical = cameraConfig.lineOrientation === 'vertical';
+              for (const box of parsed.boxes) {
+                if (box.trackId === undefined || box.trackId === null) continue;
+                const tid = String(box.trackId);
+                const axis = isVertical ? box.x + box.w / 2 : box.y + box.h / 2;
+                const prev = trackHistoryRef.current.tracks.get(tid);
+                if (!prev) {
+                  trackHistoryRef.current.tracks.set(tid, { prevAxis: axis, counted: false });
+                } else {
+                  const crossedForward = prev.prevAxis < linePos && axis >= linePos;
+                  const crossedReverse = prev.prevAxis > linePos && axis <= linePos;
+                  if (!prev.counted && (crossedForward || crossedReverse)) {
+                    prev.counted = true;
+                    newlyCrossed += 1;
+                  }
+                  prev.prevAxis = axis;
+                }
+              }
 
-              // Throttled auto-sync to SQLite every 15s while live stream is active
+              if (newlyCrossed > 0) {
+                trackHistoryRef.current.pendingDelta += newlyCrossed;
+                setSessionCrossedCount((c) => c + newlyCrossed);
+              }
+              if (trackHistoryRef.current.tracks.size > 400) {
+                const keys = Array.from(trackHistoryRef.current.tracks.keys());
+                for (let k = 0; k < keys.length - 250; k++) {
+                  trackHistoryRef.current.tracks.delete(keys[k]);
+                }
+              }
+
+              setLiveFrame({
+                ...parsed,
+                crossedDelta: newlyCrossed,
+                source: 'recamera_ws',
+              });
+
+              // Throttled auto-sync to Node-RED / local storage every 15s (or when crossings accumulate)
               const now = Date.now();
-              if (now - lastAutoSyncRef.current >= 15000 && (parsed.totalCount > 0 || lastAutoSyncRef.current === 0)) {
+              if (
+                now - lastAutoSyncRef.current >= 15000 &&
+                (parsed.totalCount > 0 || trackHistoryRef.current.pendingDelta > 0 || lastAutoSyncRef.current === 0)
+              ) {
                 lastAutoSyncRef.current = now;
+                const deltaToSync = trackHistoryRef.current.pendingDelta;
+                trackHistoryRef.current.pendingDelta = 0;
                 void apiFetch('/api/snapshots', {
                   method: 'POST',
                   body: JSON.stringify({
@@ -242,6 +313,7 @@ function DashboardShell() {
                     coordFormat: 'topleft',
                     width: 1,
                     height: 1,
+                    crossedDelta: deltaToSync,
                     inferenceMs: parsed.inferenceMs,
                     fps: parsed.fps,
                     source: 'recamera_ws',
@@ -249,7 +321,7 @@ function DashboardShell() {
                 })
                   .then(() => fetchAllData())
                   .catch(() => {
-                    // ignore background sync failure
+                    trackHistoryRef.current.pendingDelta += deltaToSync;
                   });
               }
             }
@@ -277,8 +349,8 @@ function DashboardShell() {
   }, [
     cameraConfig?.wsUrl,
     cameraConfig?.confidenceThreshold,
-    cameraConfig?.splitX,
-    cameraConfig?.splitY,
+    cameraConfig?.lineOrientation,
+    cameraConfig?.linePosition,
     cameraConfig?.coordFormat,
     directWsTrigger,
     apiFetch,
@@ -332,10 +404,11 @@ function DashboardShell() {
   const activeBatch = dashboard?.activeBatch ?? null;
   const latestSnap = dashboard?.latestSnapshot ?? null;
 
-  const q1Count = liveFrame?.q1Count ?? activeBatch?.q1Count ?? latestSnap?.q1Count ?? 0;
-  const q2Count = liveFrame?.q2Count ?? activeBatch?.q2Count ?? latestSnap?.q2Count ?? 0;
-  const q3Count = liveFrame?.q3Count ?? activeBatch?.q3Count ?? latestSnap?.q3Count ?? 0;
-  const q4Count = liveFrame?.q4Count ?? activeBatch?.q4Count ?? latestSnap?.q4Count ?? 0;
+  const liveChuteCount = liveFrame?.totalCount ?? latestSnap?.totalCount ?? 0;
+  const activeSessionTotal =
+    sessionCrossedCount > 0 ? sessionCrossedCount : (activeBatch?.countedTotal ?? 0);
+  const targetCapacity = activeBatch?.targetCount ?? dashboard?.cameraConfig.targetBoxCapacity ?? 100;
+  const remainingTarget = Math.max(0, targetCapacity - activeSessionTotal);
 
   const latestMs = liveFrame?.inferenceMs ?? latestSnap?.inferenceMs ?? 0;
   const latestFps = liveFrame?.fps ?? latestSnap?.fps ?? 0;
@@ -343,8 +416,8 @@ function DashboardShell() {
 
   const navItems: Array<{ id: NavSection; label: string; shortLabel: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'Beranda', shortLabel: 'Beranda', icon: <Home className="w-4 h-4" /> },
-    { id: 'camera', label: 'Kamera & Sekat', shortLabel: 'Kamera', icon: <Camera className="w-4 h-4" /> },
-    { id: 'batches', label: 'Kardus DOC', shortLabel: 'Kardus', icon: <Calendar className="w-4 h-4" /> },
+    { id: 'camera', label: 'Kamera & Garis', shortLabel: 'Kamera', icon: <Camera className="w-4 h-4" /> },
+    { id: 'batches', label: 'Sesi DOC', shortLabel: 'Sesi', icon: <Calendar className="w-4 h-4" /> },
     { id: 'thresholds', label: 'Pengaturan Hitungan', shortLabel: 'Atur', icon: <SlidersHorizontal className="w-4 h-4" /> },
     { id: 'logs', label: 'Riwayat Hitungan', shortLabel: 'Riwayat', icon: <FileText className="w-4 h-4" /> },
   ];
@@ -385,7 +458,7 @@ function DashboardShell() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari kardus, riwayat, kuadran..."
+                placeholder="Cari sesi, riwayat, jalur..."
                 className="w-full bg-transparent text-xs text-neutral-800 dark:text-neutral-100 placeholder:text-neutral-400 focus:outline-none"
               />
               {searchQuery && (
@@ -611,7 +684,7 @@ function DashboardShell() {
               autoFocus
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari kardus, riwayat, kuadran..."
+              placeholder="Cari sesi, riwayat, jalur..."
               className="w-full bg-transparent text-xs text-neutral-800 dark:text-neutral-100 placeholder:text-neutral-400 focus:outline-none"
             />
             {searchQuery && (
@@ -731,57 +804,50 @@ function DashboardShell() {
                     config={dashboard.cameraConfig}
                     activeBatch={activeBatch}
                     liveFrame={liveFrame}
+                    sessionCrossedCount={activeSessionTotal}
                     wsConnected={wsConnected}
                     directWsConnected={directWsConnected}
-                    selectedQuadrant={selectedQuadrant}
-                    onSelectQuadrant={setSelectedQuadrant}
                     onSaveSnapshot={handleSaveSnapshot}
                     onOpenCameraSetup={() => setActiveSection('camera')}
                     savingSnapshot={savingSnapshot}
                   />
 
                   <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5 flex-1">
-                    {/* 2x2 Quadrant Cards */}
+                    {/* 2x2 Chute Telemetry Metric Cards */}
                     <div className="xl:col-span-5 grid grid-cols-2 gap-3 sm:gap-4">
-                      <QuadrantCard
-                        title="Kuadran 1"
-                        subtitle="Kiri-Atas (TL)"
-                        count={q1Count}
-                        icon={<Grid2x2 className="w-4 h-4" />}
-                        active={selectedQuadrant === 'Q1'}
-                        onClick={() =>
-                          setSelectedQuadrant((prev) => (prev === 'Q1' ? null : 'Q1'))
-                        }
+                      <MetricCard
+                        title="Di Prosotan"
+                        subtitle="Terlihat di layar"
+                        value={liveChuteCount}
+                        unit="ekor"
+                        icon={<Activity className="w-4 h-4" />}
+                        highlight={liveChuteCount > 0}
+                        onClick={() => setActiveSection('camera')}
                       />
-                      <QuadrantCard
-                        title="Kuadran 2"
-                        subtitle="Kanan-Atas (TR)"
-                        count={q2Count}
-                        icon={<Grid2x2 className="w-4 h-4" />}
-                        active={selectedQuadrant === 'Q2'}
-                        onClick={() =>
-                          setSelectedQuadrant((prev) => (prev === 'Q2' ? null : 'Q2'))
-                        }
+                      <MetricCard
+                        title="Total Sesi"
+                        subtitle={activeBatch ? activeBatch.batchCode : 'Belum ada sesi'}
+                        value={activeSessionTotal}
+                        unit="ekor"
+                        icon={<ArrowDownToLine className="w-4 h-4" />}
+                        highlight={Boolean(activeBatch && activeSessionTotal > 0)}
+                        onClick={() => setActiveSection('batches')}
                       />
-                      <QuadrantCard
-                        title="Kuadran 3"
-                        subtitle="Kiri-Bawah (BL)"
-                        count={q3Count}
-                        icon={<Grid2x2 className="w-4 h-4" />}
-                        active={selectedQuadrant === 'Q3'}
-                        onClick={() =>
-                          setSelectedQuadrant((prev) => (prev === 'Q3' ? null : 'Q3'))
-                        }
+                      <MetricCard
+                        title="Total Hari Ini"
+                        subtitle="Akumulasi harian"
+                        value={dashboard.todayTotalCounted}
+                        unit="ekor"
+                        icon={<CheckCircle2 className="w-4 h-4" />}
+                        onClick={() => setActiveSection('logs')}
                       />
-                      <QuadrantCard
-                        title="Kuadran 4"
-                        subtitle="Kanan-Bawah (BR)"
-                        count={q4Count}
-                        icon={<Grid2x2 className="w-4 h-4" />}
-                        active={selectedQuadrant === 'Q4'}
-                        onClick={() =>
-                          setSelectedQuadrant((prev) => (prev === 'Q4' ? null : 'Q4'))
-                        }
+                      <MetricCard
+                        title="Sisa Target"
+                        subtitle={`Target ${targetCapacity} ekor`}
+                        value={remainingTarget}
+                        unit="ekor"
+                        icon={<Target className="w-4 h-4" />}
+                        onClick={() => setActiveSection('thresholds')}
                       />
                     </div>
 

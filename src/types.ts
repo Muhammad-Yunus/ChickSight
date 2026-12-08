@@ -5,12 +5,7 @@ export interface UserProfile {
   role: string;
 }
 
-export interface QuadrantLabels {
-  q1: string;
-  q2: string;
-  q3: string;
-  q4: string;
-}
+export type LineOrientation = 'horizontal' | 'vertical';
 
 export interface CameraConfig {
   id: number;
@@ -22,9 +17,8 @@ export interface CameraConfig {
   coordFormat: 'center' | 'topleft';
   confidenceThreshold: number;
   targetBoxCapacity: number;
-  splitX: number;
-  splitY: number;
-  quadrantLabels: QuadrantLabels;
+  lineOrientation: LineOrientation;
+  linePosition: number;
   updatedAt: string;
 }
 
@@ -36,16 +30,14 @@ export interface DetectedBox {
   conf: number;
   label: string;
   trackId?: string | number;
-  quadrant: 'Q1' | 'Q2' | 'Q3' | 'Q4';
+  pastLine?: boolean;
 }
 
 export interface LiveDetectionState {
   boxes: DetectedBox[];
   totalCount: number;
-  q1Count: number;
-  q2Count: number;
-  q3Count: number;
-  q4Count: number;
+  inZoneCount?: number;
+  crossedDelta?: number;
   avgConfidence: number;
   inferenceMs: number;
   fps: number;
@@ -65,10 +57,6 @@ export interface DocBatch {
   strain: string;
   targetCount: number;
   countedTotal: number;
-  q1Count: number;
-  q2Count: number;
-  q3Count: number;
-  q4Count: number;
   avgConfidence: number;
   status: 'active' | 'completed' | 'flagged';
   notes: string;
@@ -81,10 +69,6 @@ export interface DetectionSnapshot {
   userId: number;
   batchId: number | null;
   totalCount: number;
-  q1Count: number;
-  q2Count: number;
-  q3Count: number;
-  q4Count: number;
   avgConfidence: number;
   inferenceMs: number;
   fps: number;
@@ -97,10 +81,7 @@ export interface DailyTrendItem {
   date: string;
   label: string;
   total: number;
-  q1: number;
-  q2: number;
-  q3: number;
-  q4: number;
+  batches: number;
   samples: number;
 }
 
@@ -112,15 +93,6 @@ export interface AlertItem {
   message: string;
   isRead: boolean;
   createdAt: string;
-}
-
-export interface IngestKeyItem {
-  id: number;
-  label: string;
-  keyPrefix: string;
-  lastUsedAt: string | null;
-  createdAt: string;
-  rawKey?: string;
 }
 
 export interface DashboardPayload {

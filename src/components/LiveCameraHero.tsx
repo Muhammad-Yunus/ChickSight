@@ -19,10 +19,9 @@ interface LiveCameraHeroProps {
   config: CameraConfig;
   activeBatch: DocBatch | null;
   liveFrame: LiveDetectionState | null;
+  sessionCrossedCount: number;
   wsConnected: boolean;
   directWsConnected: boolean;
-  selectedQuadrant: 'Q1' | 'Q2' | 'Q3' | 'Q4' | null;
-  onSelectQuadrant: (q: 'Q1' | 'Q2' | 'Q3' | 'Q4' | null) => void;
   onSaveSnapshot: () => Promise<void>;
   onOpenCameraSetup: () => void;
   savingSnapshot: boolean;
@@ -32,10 +31,9 @@ export function LiveCameraHero({
   config,
   activeBatch,
   liveFrame,
+  sessionCrossedCount,
   wsConnected,
   directWsConnected,
-  selectedQuadrant,
-  onSelectQuadrant,
   onSaveSnapshot,
   onOpenCameraSetup,
   savingSnapshot,
@@ -47,19 +45,23 @@ export function LiveCameraHero({
   const [imgNaturalSize, setImgNaturalSize] = useState<{ w: number; h: number } | null>(null);
   const [gaugeCollapsed, setGaugeCollapsed] = useState(false);
 
-  const totalCount = liveFrame?.totalCount ?? activeBatch?.countedTotal ?? 0;
+  const frameCount = liveFrame?.totalCount ?? 0;
+  const totalCount =
+    sessionCrossedCount > 0
+      ? sessionCrossedCount
+      : (activeBatch?.countedTotal ?? frameCount);
   const targetCapacity = activeBatch?.targetCount ?? config.targetBoxCapacity ?? 100;
   const fillPercent =
     targetCapacity > 0 ? Math.min(100, Math.round((totalCount / targetCapacity) * 100)) : 0;
 
   const densityLabel =
-    totalCount === 0
+    totalCount === 0 && frameCount === 0
       ? 'Menunggu Deteksi'
       : totalCount > targetCapacity
-        ? 'Melebihi Kapasitas'
-        : fillPercent >= 80
-          ? 'Kepadatan Optimal'
-          : 'Pengisian Berjalan';
+        ? 'Melebihi Target'
+        : totalCount >= targetCapacity
+          ? 'Target Tercapai'
+          : 'Menghitung DOC';
 
   const hasMjpeg = Boolean(config.mjpegUrl && !mjpegError);
   const hasWsImage = Boolean(liveFrame?.imageBase64);
@@ -71,7 +73,7 @@ export function LiveCameraHero({
     setMjpegLoaded(false);
   }, [config.mjpegUrl]);
 
-  // Draw 4-quadrant DOC box overlay + bounding boxes aligned to actual video aspect ratio
+  // Draw chute counting line + DOC bounding boxes aligned to actual video aspect ratio
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -95,7 +97,6 @@ export function LiveCameraHero({
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, w, h);
 
-      // Compute exact object-contain video rectangle so boxes never drift from image
       const mediaW = liveFrame?.frameWidth || imgNaturalSize?.w || w;
       const mediaH = liveFrame?.frameHeight || imgNaturalSize?.h || h;
       const hasMediaRatio = Boolean(liveFrame?.frameWidth || imgNaturalSize);
@@ -105,82 +106,74 @@ export function LiveCameraHero({
       const offsetX = (w - drawW) / 2;
       const offsetY = (h - drawH) / 2;
 
-      const sx = offsetX + Math.round(config.splitX * drawW);
-      const sy = offsetY + Math.round(config.splitY * drawH);
+      const isVertical = config.lineOrientation === 'vertical';
+      const pos = Math.min(0.9, Math.max(0.1, config.linePosition ?? 0.55));
 
-      // Highlight selected quadrant if user clicked a quadrant card
-      if (selectedQuadrant) {
-        ctx.fillStyle = 'rgba(250, 204, 21, 0.14)';
-        if (selectedQuadrant === 'Q1') ctx.fillRect(offsetX, offsetY, sx - offsetX, sy - offsetY);
-        if (selectedQuadrant === 'Q2') ctx.fillRect(sx, offsetY, offsetX + drawW - sx, sy - offsetY);
-        if (selectedQuadrant === 'Q3') ctx.fillRect(offsetX, sy, sx - offsetX, offsetY + drawH - sy);
-        if (selectedQuadrant === 'Q4') ctx.fillRect(sx, sy, offsetX + drawW - sx, offsetY + drawH - sy);
-      }
+      // Subtle shaded drop-off zone past the chute counting line
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.07)';
+      if (isVertical) {
+        const lx = offsetX + Math.round(pos * drawW);
+        ctx.fillRect(lx, offsetY, offsetX + drawW - lx, drawH);
 
-      // 4-Quadrant DOC cardboard box divider crosshairs
-      ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([6, 6]);
-
-      ctx.beginPath();
-      ctx.moveTo(sx, offsetY);
-      ctx.lineTo(sx, offsetY + drawH);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.moveTo(offsetX, sy);
-      ctx.lineTo(offsetX + drawW, sy);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Quadrant subtle labels inside corners
-      const qCounts = {
-        Q1: liveFrame?.q1Count ?? activeBatch?.q1Count ?? 0,
-        Q2: liveFrame?.q2Count ?? activeBatch?.q2Count ?? 0,
-        Q3: liveFrame?.q3Count ?? activeBatch?.q3Count ?? 0,
-        Q4: liveFrame?.q4Count ?? activeBatch?.q4Count ?? 0,
-      };
-
-      const isMobileCanvas = w < 480;
-      const topBadgeY = offsetY + (isMobileCanvas ? 50 : 58);
-      const labelPositions: Array<{ id: 'Q1' | 'Q2' | 'Q3' | 'Q4'; x: number; y: number }> = [
-        { id: 'Q1', x: offsetX + 10, y: topBadgeY },
-        { id: 'Q2', x: sx + 10, y: topBadgeY },
-        { id: 'Q3', x: offsetX + 10, y: sy + 22 },
-        { id: 'Q4', x: sx + 10, y: sy + 22 },
-      ];
-
-      ctx.font = '600 11px "JetBrains Mono", monospace';
-      for (const pos of labelPositions) {
-        const text = `${pos.id}: ${qCounts[pos.id]}`;
-        const metrics = ctx.measureText(text);
-        const bw = metrics.width + 14;
-        ctx.fillStyle =
-          selectedQuadrant === pos.id
-            ? 'rgba(250, 204, 21, 0.92)'
-            : 'rgba(15, 23, 42, 0.62)';
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.9)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 6]);
         ctx.beginPath();
-        ctx.roundRect(pos.x, pos.y - 14, bw, 20, 6);
-        ctx.fill();
+        ctx.moveTo(lx, offsetY);
+        ctx.lineTo(lx, offsetY + drawH);
+        ctx.stroke();
+        ctx.setLineDash([]);
 
-        ctx.fillStyle = selectedQuadrant === pos.id ? '#09090b' : '#fef08a';
-        ctx.fillText(text, pos.x + 7, pos.y);
+        // Label badge along vertical counting line
+        ctx.font = '600 11px "JetBrains Mono", monospace';
+        const label = 'Garis Hitung';
+        const tw = ctx.measureText(label).width + 14;
+        const bx = Math.min(offsetX + drawW - tw - 6, Math.max(offsetX + 6, lx - tw / 2));
+        const by = offsetY + drawH - 30;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+        ctx.beginPath();
+        ctx.roundRect(bx, by, tw, 22, 6);
+        ctx.fill();
+        ctx.fillStyle = '#fde047';
+        ctx.fillText(label, bx + 7, by + 15);
+      } else {
+        const ly = offsetY + Math.round(pos * drawH);
+        ctx.fillRect(offsetX, ly, drawW, offsetY + drawH - ly);
+
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.9)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.moveTo(offsetX, ly);
+        ctx.lineTo(offsetX + drawW, ly);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Label badge along horizontal counting line
+        ctx.font = '600 11px "JetBrains Mono", monospace';
+        const label = 'Garis Hitung Prosotan';
+        const tw = ctx.measureText(label).width + 14;
+        const bx = offsetX + 12;
+        const by = Math.max(offsetY + 54, ly - 26);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+        ctx.beginPath();
+        ctx.roundRect(bx, by, tw, 22, 6);
+        ctx.fill();
+        ctx.fillStyle = '#fde047';
+        ctx.fillText(label, bx + 7, by + 15);
       }
 
       // Draw bounding boxes aligned to exact video rectangle
       const boxes: DetectedBox[] = liveFrame?.boxes ?? [];
       for (const box of boxes) {
-        if (selectedQuadrant && box.quadrant !== selectedQuadrant) {
-          continue;
-        }
         const bx = offsetX + box.x * drawW;
         const by = offsetY + box.y * drawH;
         const bw = Math.max(8, box.w * drawW);
         const bh = Math.max(8, box.h * drawH);
 
-        ctx.strokeStyle = '#facc15';
-        ctx.lineWidth = 2;
-        ctx.fillStyle = 'rgba(250, 204, 21, 0.12)';
+        ctx.strokeStyle = box.pastLine ? '#fde047' : '#facc15';
+        ctx.lineWidth = box.pastLine ? 2.5 : 2;
+        ctx.fillStyle = box.pastLine ? 'rgba(250, 204, 21, 0.18)' : 'rgba(250, 204, 21, 0.1)';
         ctx.beginPath();
         ctx.roundRect(bx, by, bw, bh, 4);
         ctx.fill();
@@ -203,9 +196,8 @@ export function LiveCameraHero({
     const observer = new ResizeObserver(draw);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [config.splitX, config.splitY, liveFrame, activeBatch, selectedQuadrant, imgNaturalSize]);
+  }, [config.lineOrientation, config.linePosition, liveFrame, imgNaturalSize]);
 
-  // SVG Radial Arc Math (260 degree arc)
   const radius = 56;
   const circumference = 2 * Math.PI * radius;
   const arcSpan = circumference * (260 / 360);
@@ -220,7 +212,7 @@ export function LiveCameraHero({
       {hasWsImage ? (
         <img
           src={liveFrame?.imageBase64}
-          alt="Tampilan Kamera DOC Langsung"
+          alt="Tampilan Kamera Prosotan DOC"
           onLoad={(e) => {
             const img = e.currentTarget;
             if (img.naturalWidth && img.naturalHeight) {
@@ -232,7 +224,7 @@ export function LiveCameraHero({
       ) : hasMjpeg ? (
         <img
           src={config.mjpegUrl}
-          alt="Tampilan Video Kamera DOC"
+          alt="Tampilan Video Kamera Prosotan DOC"
           onLoad={(e) => {
             setMjpegLoaded(true);
             const img = e.currentTarget;
@@ -248,7 +240,7 @@ export function LiveCameraHero({
           className="absolute inset-0"
           style={{
             backgroundImage:
-              'radial-gradient(circle at 30% 25%, rgba(250, 204, 21, 0.08), transparent 55%), linear-gradient(to right, rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.03) 1px, transparent 1px)',
+              'radial-gradient(circle at 50% 25%, rgba(250, 204, 21, 0.08), transparent 55%), linear-gradient(to right, rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.03) 1px, transparent 1px)',
             backgroundSize: '100% 100%, 32px 32px, 32px 32px',
           }}
         />
@@ -257,7 +249,7 @@ export function LiveCameraHero({
       {/* Subtle top & bottom gradient scrims for legibility */}
       <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/60 pointer-events-none" />
 
-      {/* 4-Quadrant + YOLO Bounding Box Canvas */}
+      {/* Chute Counting Line + Bounding Box Canvas */}
       <canvas
         ref={canvasRef}
         className="absolute inset-0 w-full h-full pointer-events-none"
@@ -287,14 +279,10 @@ export function LiveCameraHero({
             </div>
           )}
 
-          {selectedQuadrant && (
-            <button
-              type="button"
-              onClick={() => onSelectQuadrant(null)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] rounded-full bg-yellow-400 text-neutral-950 text-xs font-semibold cursor-pointer"
-            >
-              {selectedQuadrant} ×
-            </button>
+          {liveFrame && (
+            <div className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] rounded-full bg-yellow-400/90 text-neutral-950 text-[11px] font-mono font-semibold">
+              <span>Di layar: {frameCount}</span>
+            </div>
           )}
         </div>
 
@@ -322,14 +310,14 @@ export function LiveCameraHero({
         </div>
       </div>
 
-      {/* Centered Floating Glass Gauge Card (Exact match to Harvest AI 85% card in reference) */}
+      {/* Centered Floating Glass Gauge Card */}
       {!gaugeCollapsed ? (
         <div className="relative z-10 flex items-center justify-center py-2 sm:py-4 px-4">
           <div className="w-[184px] sm:w-[228px] rounded-[20px] sm:rounded-[24px] bg-white/90 dark:bg-[#181b21]/92 backdrop-blur-md p-3.5 sm:p-5 shadow-[0_14px_40px_rgba(0,0,0,0.18)] border border-white/50 dark:border-white/10">
             <div className="flex items-center justify-between mb-1 sm:mb-2">
               <div className="flex items-center gap-1.5 text-xs sm:text-[13px] font-semibold text-neutral-800 dark:text-neutral-100">
                 <Sparkles className="w-3.5 h-3.5 text-yellow-500" />
-                <span>DOC Counter</span>
+                <span>DOC Prosotan</span>
               </div>
               <button
                 type="button"
@@ -404,13 +392,13 @@ export function LiveCameraHero({
       {liveFrame?.missingImage ? (
         <div className="relative z-10 px-3 sm:px-4 pb-3 sm:pb-4 flex items-center justify-between gap-3">
           <p className="text-[11px] sm:text-xs text-yellow-200/90 leading-snug">
-            Kamera terhubung dan menghitung otomatis, namun preview gambar belum aktif di kamera (aktifkan mode debug tampilan pada perangkat kamera).
+            Kamera terhubung dan menghitung otomatis di prosotan, namun preview gambar belum aktif di kamera.
           </p>
         </div>
       ) : !hasAnyVideo && !liveFrame ? (
         <div className="relative z-10 px-3 sm:px-4 pb-3 sm:pb-4 flex items-center justify-between gap-3">
           <p className="text-[11px] sm:text-xs text-neutral-300 leading-snug">
-            Belum ada kamera terhubung. Ketuk 'Hubungkan Kamera' untuk memindai kamera di Wi-Fi atau Mode AP.
+            Belum ada kamera terhubung. Ketuk 'Hubungkan Kamera' untuk memindai kamera prosotan di Wi-Fi atau Mode AP.
           </p>
         </div>
       ) : null}
