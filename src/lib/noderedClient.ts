@@ -140,7 +140,7 @@ export function saveNodeRedUrl(url: string) {
   }
 }
 
-export async function testNodeRedUrl(url: string, timeoutMs = 1800): Promise<boolean> {
+export async function testNodeRedUrl(url: string, timeoutMs = 5000): Promise<boolean> {
   const base = normalizeNodeRedUrl(url);
   if (!base) return false;
   try {
@@ -158,23 +158,28 @@ export async function testNodeRedUrl(url: string, timeoutMs = 1800): Promise<boo
 export async function detectBackendOnBoot(): Promise<{ mode: BackendMode; url: string }> {
   const saved = getSavedNodeRedUrl();
   if (saved) {
-    const ok = await testNodeRedUrl(saved, 1800);
+    const ok = await testNodeRedUrl(saved, 5000);
     if (ok) return { mode: 'nodered', url: saved };
   }
 
   if (typeof window !== 'undefined') {
     if (window.location.port === '1880') {
       const origin = window.location.origin;
-      if (await testNodeRedUrl(origin, 1500)) {
+      if (await testNodeRedUrl(origin, 5000)) {
         return { mode: 'nodered', url: origin };
       }
     }
 
-    if (window.location.protocol === 'http:') {
+    if (window.location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(window.location.hostname)) {
       const sameHost1880 = `http://${window.location.hostname}:1880`;
-      if (await testNodeRedUrl(sameHost1880, 1200)) {
+      if (await testNodeRedUrl(sameHost1880, 1500)) {
         return { mode: 'nodered', url: sameHost1880 };
       }
+    }
+
+    // Dev fallback: probe common LAN Node-RED host used by this project.
+    if (await testNodeRedUrl('http://192.168.1.117:1880', 5000)) {
+      return { mode: 'nodered', url: 'http://192.168.1.117:1880' };
     }
   }
 
@@ -193,10 +198,11 @@ export async function scanNodeRedServers(): Promise<string[]> {
   candidates.add('http://localhost:1880');
   candidates.add('http://127.0.0.1:1880');
   candidates.add('http://192.168.42.1:1880');
+  candidates.add('http://192.168.1.117:1880');
   candidates.add('http://recamera.local:1880');
 
   const results = await Promise.all(
-    Array.from(candidates).map(async (url) => ((await testNodeRedUrl(url, 1400)) ? url : null)),
+    Array.from(candidates).map(async (url) => ((await testNodeRedUrl(url, 5000)) ? url : null)),
   );
   return results.filter((u): u is string => u !== null);
 }
@@ -328,6 +334,10 @@ async function handleLocalApi<T>(path: string, init: RequestInit, token: string 
 
   const user = await authenticateLocal(store, token);
   if (!user) throw new UnauthorizedError();
+
+  if (pathname === '/api/auth/me' && method === 'GET') {
+    return { user: { id: user.id, email: user.email, name: user.name, role: user.role } } as T;
+  }
 
   if (pathname === '/api/camera' && method === 'GET') {
     return getOrCreateLocalCameraConfig(store, user.id) as T;

@@ -27,6 +27,32 @@ interface AuthContextValue {
   apiFetch: <T>(path: string, init?: RequestInit) => Promise<T>;
 }
 
+const AUTH_TOKEN_KEY = 'chicksight_auth_token';
+
+function readSavedToken() {
+  try {
+    const raw = localStorage.getItem(AUTH_TOKEN_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { token?: string; backendMode?: BackendMode; nodeRedUrl?: string };
+    if (!parsed.token) return null;
+    return {
+      token: parsed.token,
+      backendMode: (parsed.backendMode === 'nodered' ? 'nodered' : 'local') as BackendMode,
+      nodeRedUrl: typeof parsed.nodeRedUrl === 'string' ? parsed.nodeRedUrl : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function persistToken(token: string | null, backendMode: BackendMode, nodeRedUrl: string) {
+  if (!token) {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    return;
+  }
+  localStorage.setItem(AUTH_TOKEN_KEY, JSON.stringify({ token, backendMode, nodeRedUrl }));
+}
+
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -49,18 +75,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       );
       setHasUsers(data.hasUsers);
     } catch {
-      setHasUsers(false);
+      // Keep unknown on probe/network errors so UI doesn't falsely fall into "register".
+      setHasUsers((prev) => (mode === 'local' ? false : prev));
     }
   }, []);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      const savedAuth = readSavedToken();
       const detected = await detectBackendOnBoot();
       if (cancelled) return;
-      setBackendMode(detected.mode);
-      setNodeRedUrl(detected.url);
-      await refreshStatusFor(detected.mode, detected.url);
+
+      let mode: BackendMode = detected.mode;
+      let url = detected.url;
+      if (savedAuth && (mode !== savedAuth.backendMode || (savedAuth.backendMode === 'nodered' && url !== savedAuth.nodeRedUrl))) {
+        // Prefer the backend the session belongs to.
+        mode = savedAuth.backendMode;
+        url = savedAuth.nodeRedUrl;
+      }
+
+      setBackendMode(mode);
+      setNodeRedUrl(url);
+      await refreshStatusFor(mode, url);
+
+      if (savedAuth?.token) {
+        try {
+          const me = await requestBackend<{ user: UserProfile }>(mode, url, '/api/auth/me', { method: 'GET' }, savedAuth.token);
+          if (!cancelled) {
+            setToken(savedAuth.token);
+            setUser(me.user);
+            setHasUsers(true);
+          }
+        } catch (err) {
+          if (err instanceof UnauthorizedError) {
+            persistToken(null, mode, url);
+          }
+          // network/other errors: keep token stored; user can retry by reloading
+        }
+      }
+
       if (!cancelled) setLoading(false);
     })();
     return () => {
@@ -72,13 +126,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (rawUrl: string): Promise<boolean> => {
       const normalized = normalizeNodeRedUrl(rawUrl);
       if (!normalized) return false;
-      const ok = await testNodeRedUrl(normalized, 2200);
+      const ok = await testNodeRedUrl(normalized, 5000);
       if (!ok) return false;
       saveNodeRedUrl(normalized);
       setBackendMode('nodered');
       setNodeRedUrl(normalized);
       setToken(null);
       setUser(null);
+      persistToken(null, 'nodered', normalized);
       await refreshStatusFor('nodered', normalized);
       return true;
     },
@@ -91,6 +146,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setNodeRedUrl('');
     setToken(null);
     setUser(null);
+    persistToken(null, 'local', '');
     await refreshStatusFor('local', '');
   }, [refreshStatusFor]);
 
@@ -106,6 +162,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (err instanceof UnauthorizedError) {
           setToken(null);
           setUser(null);
+          persistToken(null, backendMode, nodeRedUrl);
         }
         throw err;
       }
@@ -128,6 +185,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setToken(data.token);
       setUser(data.user);
       setHasUsers(true);
+      persistToken(data.token, backendMode, nodeRedUrl);
     },
     [backendMode, nodeRedUrl],
   );
@@ -147,6 +205,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setToken(data.token);
       setUser(data.user);
       setHasUsers(true);
+      persistToken(data.token, backendMode, nodeRedUrl);
     },
     [backendMode, nodeRedUrl],
   );
@@ -161,6 +220,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setToken(null);
     setUser(null);
+    persistToken(null, backendMode, nodeRedUrl);
   }, [backendMode, nodeRedUrl, token]);
 
   return (

@@ -40,7 +40,7 @@ export function AuthScreen({ darkMode, onToggleDark }: AuthScreenProps) {
   const [error, setError] = useState<string | null>(null);
 
   const [serverOpen, setServerOpen] = useState(false);
-  const [serverInput, setServerInput] = useState(nodeRedUrl || 'http://192.168.42.1:1880');
+  const [serverInput, setServerInput] = useState(nodeRedUrl || 'http://192.168.1.117:1880');
   const [scanningServer, setScanningServer] = useState(false);
   const [connectingServer, setConnectingServer] = useState(false);
   const [foundServers, setFoundServers] = useState<string[]>([]);
