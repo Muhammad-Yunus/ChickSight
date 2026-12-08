@@ -10,6 +10,7 @@ import {
   Plus,
   Radar,
   RefreshCw,
+  Server,
   Trash2,
   Wifi,
   WifiOff,
@@ -35,12 +36,17 @@ export function CameraCalibrationView({
   directWsError: string | null;
   onReconnectDirectWs: () => void;
 }) {
-  const { apiFetch } = useAuth();
+  const { apiFetch, backendMode, nodeRedUrl, connectNodeRed, disconnectNodeRed, scanNodeRed } = useAuth();
   const [scanning, setScanning] = useState(false);
   const [hasScanned, setHasScanned] = useState(false);
   const [devices, setDevices] = useState<DiscoveredCameraClient[]>([]);
   const [pairingId, setPairingId] = useState<string | null>(null);
   const [showManual, setShowManual] = useState(false);
+  const [serverInput, setServerInput] = useState(nodeRedUrl || 'http://192.168.42.1:1880');
+  const [foundServers, setFoundServers] = useState<string[]>([]);
+  const [scanningServer, setScanningServer] = useState(false);
+  const [connectingServer, setConnectingServer] = useState(false);
+  const [serverMsg, setServerMsg] = useState<string | null>(null);
 
   const [form, setForm] = useState({
     name: config.name,
@@ -153,9 +159,11 @@ export function CameraCalibrationView({
     setErrorMsg(null);
     try {
       const [serverRes, browserDevices] = await Promise.all([
-        apiFetch<{ devices: DiscoveredCameraClient[] }>('/api/camera/scan', {
-          method: 'POST',
-        }),
+        backendMode === 'nodered'
+          ? apiFetch<{ devices: DiscoveredCameraClient[] }>('/api/camera/scan', {
+              method: 'POST',
+            }).catch(() => ({ devices: [] as DiscoveredCameraClient[] }))
+          : Promise.resolve({ devices: [] as DiscoveredCameraClient[] }),
         probeBrowserCamera8090(),
       ]);
 
@@ -172,7 +180,7 @@ export function CameraCalibrationView({
     } finally {
       setScanning(false);
     }
-  }, [apiFetch, probeBrowserCamera8090]);
+  }, [apiFetch, backendMode, probeBrowserCamera8090]);
 
   useEffect(() => {
     void handleScan();
@@ -498,6 +506,114 @@ export function CameraCalibrationView({
               </form>
             )}
           </div>
+        </div>
+
+        {/* Node-RED Backend Server Connection Card */}
+        <div className="rounded-[24px] bg-white dark:bg-[#181b21] p-5 sm:p-6 shadow-[0_2px_16px_-2px_rgba(0,0,0,0.04)] space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+                  backendMode === 'nodered'
+                    ? 'bg-yellow-400 text-neutral-950'
+                    : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500'
+                }`}
+              >
+                <Server className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+                  {backendMode === 'nodered' ? 'Backend Node-RED Terhubung' : 'Mode Frontend Lokal'}
+                </h3>
+                <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                  {backendMode === 'nodered'
+                    ? nodeRedUrl
+                    : 'Hubungkan ke Node-RED (:1880) dengan flow nodered/flows.json untuk penyimpanan terpusat.'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                setScanningServer(true);
+                setServerMsg(null);
+                try {
+                  const found = await scanNodeRed();
+                  setFoundServers(found);
+                  if (found.length === 0) {
+                    setServerMsg('Server Node-RED (:1880) tidak ditemukan otomatis. Isi alamat IP di bawah.');
+                  }
+                } finally {
+                  setScanningServer(false);
+                }
+              }}
+              disabled={scanningServer}
+              className="shrink-0 h-9 px-3.5 rounded-full bg-neutral-100 dark:bg-neutral-800 hover:bg-yellow-100 dark:hover:bg-neutral-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              {scanningServer ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radar className="w-3.5 h-3.5" />}
+              <span>Pindai Node-RED</span>
+            </button>
+          </div>
+
+          {foundServers.length > 0 && (
+            <div className="space-y-1.5">
+              {foundServers.map((url) => (
+                <button
+                  key={url}
+                  type="button"
+                  onClick={async () => {
+                    setConnectingServer(true);
+                    const ok = await connectNodeRed(url);
+                    setConnectingServer(false);
+                    if (!ok) setServerMsg('Gagal terhubung ke ' + url);
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-yellow-50 dark:bg-yellow-950/20 border border-yellow-300 dark:border-yellow-800 text-xs font-mono flex items-center justify-between cursor-pointer"
+                >
+                  <span>{url}</span>
+                  <span className="font-sans font-semibold text-yellow-800 dark:text-yellow-300">Hubungkan</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={serverInput}
+              onChange={(e) => setServerInput(e.target.value)}
+              placeholder="http://192.168.1.50:1880"
+              className="flex-1 min-w-[180px] h-10 px-3.5 rounded-xl bg-neutral-50 dark:bg-[#111318] border border-neutral-200 dark:border-neutral-800 text-xs font-mono"
+            />
+            <button
+              type="button"
+              disabled={connectingServer || !serverInput.trim()}
+              onClick={async () => {
+                setConnectingServer(true);
+                setServerMsg(null);
+                const ok = await connectNodeRed(serverInput);
+                setConnectingServer(false);
+                if (!ok) {
+                  setServerMsg('Gagal terhubung. Pastikan Node-RED sudah mengimpor nodered/flows.json.');
+                }
+              }}
+              className="h-10 px-4 rounded-full bg-[#facc15] hover:bg-[#fde047] text-neutral-950 text-xs font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {connectingServer ? 'Menghubungkan...' : 'Simpan & Hubungkan'}
+            </button>
+            {backendMode === 'nodered' && (
+              <button
+                type="button"
+                onClick={() => void disconnectNodeRed()}
+                className="h-10 px-3.5 rounded-full bg-neutral-100 dark:bg-neutral-800 text-xs font-semibold text-neutral-600 dark:text-neutral-300 hover:text-red-600 cursor-pointer"
+              >
+                Putuskan
+              </button>
+            )}
+          </div>
+
+          {serverMsg && (
+            <p className="text-xs text-red-600 dark:text-red-400">{serverMsg}</p>
+          )}
         </div>
       </div>
 

@@ -36,6 +36,7 @@ import {
   ThresholdsView,
 } from './components/SecondaryViews';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { downloadSnapshotsCsv, getNodeRedLiveWsUrl } from './lib/noderedClient';
 import { parseRecameraPayload } from './lib/yoloParser';
 import type {
   AlertItem,
@@ -48,7 +49,7 @@ import type {
 } from './types';
 
 function DashboardShell() {
-  const { user, token, logout, apiFetch } = useAuth();
+  const { user, token, backendMode, nodeRedUrl, logout, apiFetch } = useAuth();
   const [darkMode, setDarkMode] = useState(false);
   const [activeSection, setActiveSection] = useState<NavSection>('overview');
   const [searchQuery, setSearchQuery] = useState('');
@@ -104,11 +105,14 @@ function DashboardShell() {
     void fetchAllData();
   }, [fetchAllData]);
 
-  // 1. Server WebSocket relay (/ws/live) for reCamera ingest & real-time alerts
+  // 1. Node-RED WebSocket relay (/ws/live) for reCamera ingest & real-time alerts
   useEffect(() => {
-    if (!token) return;
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${window.location.host}/ws/live?token=${encodeURIComponent(token)}`;
+    if (!token || !user || backendMode !== 'nodered' || !nodeRedUrl) {
+      setWsConnected(false);
+      return;
+    }
+    const wsUrl = getNodeRedLiveWsUrl(nodeRedUrl, token);
+    if (!wsUrl) return;
     const ws = new WebSocket(wsUrl);
 
     ws.onopen = () => setWsConnected(true);
@@ -119,10 +123,12 @@ function DashboardShell() {
       try {
         const msg = JSON.parse(evt.data) as {
           type?: string;
+          userId?: number;
           source?: string;
           frame?: Omit<LiveDetectionState, 'source'>;
           alert?: AlertItem;
         };
+        if (msg.userId && msg.userId !== user.id) return;
         if (msg.type === 'detection:frame' && msg.frame) {
           setLiveFrame({ ...msg.frame, source: msg.source || 'recamera_ws' });
         } else if (msg.type === 'alert:new' && msg.alert) {
@@ -144,7 +150,7 @@ function DashboardShell() {
     return () => {
       ws.close();
     };
-  }, [token]);
+  }, [token, user, backendMode, nodeRedUrl]);
 
   // 2. Direct Browser WebSocket to reCamera (port 8090 binary ArrayBuffer or JSON text)
   const cameraConfig = dashboard?.cameraConfig ?? null;
@@ -303,17 +309,7 @@ function DashboardShell() {
 
   const handleExportCsv = async () => {
     if (!token) return;
-    const res = await fetch('/api/snapshots/export', {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `chicksight-doc-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    await downloadSnapshotsCsv(backendMode, nodeRedUrl, token);
   };
 
   const handleMarkAlertsRead = async () => {

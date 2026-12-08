@@ -1,4 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import {
+  type BackendMode,
+  detectBackendOnBoot,
+  normalizeNodeRedUrl,
+  requestBackend,
+  saveNodeRedUrl,
+  scanNodeRedServers,
+  testNodeRedUrl,
+  UnauthorizedError,
+} from '../lib/noderedClient';
 import type { UserProfile } from '../types';
 
 interface AuthContextValue {
@@ -6,6 +16,11 @@ interface AuthContextValue {
   token: string | null;
   hasUsers: boolean | null;
   loading: boolean;
+  backendMode: BackendMode;
+  nodeRedUrl: string;
+  connectNodeRed: (rawUrl: string) => Promise<boolean>;
+  disconnectNodeRed: () => Promise<void>;
+  scanNodeRed: () => Promise<string[]>;
   login: (email: string, password: string) => Promise<void>;
   register: (name: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -20,103 +35,133 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [hasUsers, setHasUsers] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
+  const [backendMode, setBackendMode] = useState<BackendMode>('local');
+  const [nodeRedUrl, setNodeRedUrl] = useState<string>('');
 
-  const refreshStatus = useCallback(async () => {
+  const refreshStatusFor = useCallback(async (mode: BackendMode, url: string) => {
     try {
-      const res = await fetch('/api/auth/status');
-      if (res.ok) {
-        const data = (await res.json()) as { hasUsers: boolean };
-        setHasUsers(data.hasUsers);
-      }
+      const data = await requestBackend<{ hasUsers: boolean }>(
+        mode,
+        url,
+        '/api/auth/status',
+        { method: 'GET' },
+        null,
+      );
+      setHasUsers(data.hasUsers);
     } catch {
-      setHasUsers(true);
-    } finally {
-      setLoading(false);
+      setHasUsers(false);
     }
   }, []);
 
   useEffect(() => {
-    void refreshStatus();
-  }, [refreshStatus]);
+    let cancelled = false;
+    (async () => {
+      const detected = await detectBackendOnBoot();
+      if (cancelled) return;
+      setBackendMode(detected.mode);
+      setNodeRedUrl(detected.url);
+      await refreshStatusFor(detected.mode, detected.url);
+      if (!cancelled) setLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshStatusFor]);
+
+  const connectNodeRed = useCallback(
+    async (rawUrl: string): Promise<boolean> => {
+      const normalized = normalizeNodeRedUrl(rawUrl);
+      if (!normalized) return false;
+      const ok = await testNodeRedUrl(normalized, 2200);
+      if (!ok) return false;
+      saveNodeRedUrl(normalized);
+      setBackendMode('nodered');
+      setNodeRedUrl(normalized);
+      setToken(null);
+      setUser(null);
+      await refreshStatusFor('nodered', normalized);
+      return true;
+    },
+    [refreshStatusFor],
+  );
+
+  const disconnectNodeRed = useCallback(async () => {
+    saveNodeRedUrl('');
+    setBackendMode('local');
+    setNodeRedUrl('');
+    setToken(null);
+    setUser(null);
+    await refreshStatusFor('local', '');
+  }, [refreshStatusFor]);
+
+  const scanNodeRed = useCallback(async () => {
+    return scanNodeRedServers();
+  }, []);
 
   const apiFetch = useCallback(
     async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
-      const headers = new Headers(init.headers);
-      if (token) {
-        headers.set('Authorization', `Bearer ${token}`);
-      }
-      if (init.body && !headers.has('Content-Type')) {
-        headers.set('Content-Type', 'application/json');
-      }
-      const res = await fetch(path, { ...init, headers });
-      if (res.status === 401) {
-        setToken(null);
-        setUser(null);
-        throw new Error('Sesi berakhir, silakan masuk kembali.');
-      }
-      if (!res.ok) {
-        let message = `Permintaan gagal (${res.status})`;
-        try {
-          const errJson = (await res.json()) as { error?: string };
-          if (errJson.error) message = errJson.error;
-        } catch {
-          // ignore non-json error body
+      try {
+        return await requestBackend<T>(backendMode, nodeRedUrl, path, init, token);
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          setToken(null);
+          setUser(null);
         }
-        throw new Error(message);
+        throw err;
       }
-      const contentType = res.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        return (await res.json()) as T;
-      }
-      return (await res.text()) as unknown as T;
     },
-    [token],
+    [backendMode, nodeRedUrl, token],
   );
 
-  const login = useCallback(async (email: string, password: string) => {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    });
-    const data = (await res.json()) as { token?: string; user?: UserProfile; error?: string };
-    if (!res.ok || !data.token || !data.user) {
-      throw new Error(data.error || 'Gagal masuk');
-    }
-    setToken(data.token);
-    setUser(data.user);
-    setHasUsers(true);
-  }, []);
+  const login = useCallback(
+    async (email: string, password: string) => {
+      const data = await requestBackend<{ token: string; user: UserProfile }>(
+        backendMode,
+        nodeRedUrl,
+        '/api/auth/login',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email, password }),
+        },
+        null,
+      );
+      setToken(data.token);
+      setUser(data.user);
+      setHasUsers(true);
+    },
+    [backendMode, nodeRedUrl],
+  );
 
-  const register = useCallback(async (name: string, email: string, password: string) => {
-    const res = await fetch('/api/auth/register', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, email, password }),
-    });
-    const data = (await res.json()) as { token?: string; user?: UserProfile; error?: string };
-    if (!res.ok || !data.token || !data.user) {
-      throw new Error(data.error || 'Gagal mendaftar');
-    }
-    setToken(data.token);
-    setUser(data.user);
-    setHasUsers(true);
-  }, []);
+  const register = useCallback(
+    async (name: string, email: string, password: string) => {
+      const data = await requestBackend<{ token: string; user: UserProfile }>(
+        backendMode,
+        nodeRedUrl,
+        '/api/auth/register',
+        {
+          method: 'POST',
+          body: JSON.stringify({ name, email, password }),
+        },
+        null,
+      );
+      setToken(data.token);
+      setUser(data.user);
+      setHasUsers(true);
+    },
+    [backendMode, nodeRedUrl],
+  );
 
   const logout = useCallback(async () => {
     if (token) {
       try {
-        await fetch('/api/auth/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-        });
+        await requestBackend(backendMode, nodeRedUrl, '/api/auth/logout', { method: 'POST' }, token);
       } catch {
         // ignore network error during logout
       }
     }
     setToken(null);
     setUser(null);
-  }, [token]);
+  }, [backendMode, nodeRedUrl, token]);
 
   return (
     <AuthContext.Provider
@@ -125,6 +170,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         token,
         hasUsers,
         loading,
+        backendMode,
+        nodeRedUrl,
+        connectNodeRed,
+        disconnectNodeRed,
+        scanNodeRed,
         login,
         register,
         logout,
