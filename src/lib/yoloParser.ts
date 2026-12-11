@@ -46,16 +46,20 @@ function clamp01(val: number): number {
 }
 
 /**
- * Signed 2D cross product relative to directed line (x1,y1) -> (x2,y2).
- * Matches SSCMA model node Area A (> 0) vs Area B (< 0) in image coordinates.
+ * Signed 2D cross product relative to directed line (x1,y1) -> (x2,y2),
+ * normalized left-to-right so negative = Top side (Area B) and positive = Bottom side (Area A).
  */
 export function signedSideOfLine(px: number, py: number, line: CountingLine): number {
-  return (line.x2 - line.x1) * (py - line.y1) - (line.y2 - line.y1) * (px - line.x1);
+  const dx = line.x2 - line.x1;
+  const dy = line.y2 - line.y1;
+  const raw = dx * (py - line.y1) - dy * (px - line.x1);
+  return dx < -1e-6 ? -raw : raw;
 }
 
 /**
- * Returns true if segment (prevX, prevY) -> (currX, currY) crosses counting line segment.
- * Handles horizontal, vertical, and arbitrary angled lines drawn in Node-RED model node.
+ * Returns true ONLY if segment (prevX, prevY) -> (currX, currY) crosses the counting line
+ * strictly from top to bottom (Area B -> Area A, +Y direction).
+ * Handles horizontal and angled lines drawn in either endpoint order in Node-RED model node.
  */
 export function didTrackCrossLine(
   prevX: number,
@@ -74,9 +78,14 @@ export function didTrackCrossLine(
   const s1 = signedSideOfLine(prevX, prevY, line);
   const s2 = signedSideOfLine(currX, currY, line);
 
-  // Require real crossing from one side of the line to the opposite side
-  if (Math.abs(s1) < 1e-6 || Math.abs(s2) < 1e-6) return false;
-  if (s1 * s2 >= 0) return false;
+  if (Math.abs(dx2) > 1e-6) {
+    // Strictly top-to-bottom: previous position above line (s1 < 0), current position below line (s2 > 0)
+    if (s1 >= -1e-6 || s2 <= 1e-6) return false;
+  } else {
+    // Fallback if line is completely vertical: require crossing + downward motion
+    if (Math.abs(s1) < 1e-6 || Math.abs(s2) < 1e-6) return false;
+    if (s1 * s2 >= 0 || currY <= prevY) return false;
+  }
 
   const denom = dx1 * dy2 - dy1 * dx2;
   if (Math.abs(denom) < 1e-9) return false;

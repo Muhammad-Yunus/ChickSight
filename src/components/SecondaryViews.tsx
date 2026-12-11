@@ -244,6 +244,7 @@ export function CameraCalibrationView({
   );
 
   let areaAPolygonPoints = '';
+  let arrowData: { x1: number; y1: number; x2: number; y2: number } | null = null;
   if (primaryLine) {
     const x1 = primaryLine.x1 * 100;
     const y1 = primaryLine.y1 * 100;
@@ -253,8 +254,9 @@ export function CameraCalibrationView({
     const dy = y2 - y1;
     const len = Math.hypot(dx, dy);
     if (len > 0.1) {
-      const ux = dx / len;
-      const uy = dy / len;
+      const flip = dx < -1e-4 ? -1 : 1;
+      const ux = (dx / len) * flip;
+      const uy = (dy / len) * flip;
       const nx = -uy;
       const ny = ux;
       const span = 240;
@@ -264,6 +266,14 @@ export function CameraCalibrationView({
         `${x2 + ux * span + nx * span},${y2 + uy * span + ny * span}`,
         `${x1 - ux * span + nx * span},${y1 - uy * span + ny * span}`,
       ].join(' ');
+      const mx = (x1 + x2) / 2;
+      const my = (y1 + y2) / 2;
+      arrowData = {
+        x1: mx - nx * 6,
+        y1: my - ny * 6,
+        x2: mx + nx * 9,
+        y2: my + ny * 9,
+      };
     }
   }
 
@@ -663,6 +673,16 @@ export function CameraCalibrationView({
               <clipPath id="node-line-frame-clip">
                 <rect x="0" y="0" width="100" height="100" />
               </clipPath>
+              <marker
+                id="node-line-arrow-down"
+                markerWidth="5"
+                markerHeight="5"
+                refX="3.5"
+                refY="2.5"
+                orient="auto"
+              >
+                <path d="M0,0 L5,2.5 L0,5 Z" fill="#bef264" />
+              </marker>
             </defs>
 
             {/* Subtle alignment grid */}
@@ -711,6 +731,18 @@ export function CameraCalibrationView({
                     />
                   </g>
                 ))}
+                {arrowData && (
+                  <line
+                    x1={arrowData.x1}
+                    y1={arrowData.y1}
+                    x2={arrowData.x2}
+                    y2={arrowData.y2}
+                    stroke="#bef264"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    markerEnd="url(#node-line-arrow-down)"
+                  />
+                )}
               </g>
             )}
 
@@ -737,11 +769,11 @@ export function CameraCalibrationView({
           </div>
           {primaryLine && (
             <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5 text-[10px] font-mono">
-              <span className="px-2 py-0.5 rounded bg-lime-400/20 text-lime-200 border border-lime-400/30">
-                Area A
-              </span>
               <span className="px-2 py-0.5 rounded bg-white/10 text-neutral-300 border border-white/10">
-                Area B
+                Area B · Atas
+              </span>
+              <span className="px-2 py-0.5 rounded bg-lime-400/20 text-lime-200 border border-lime-400/30">
+                Area A · Bawah ↓
               </span>
             </div>
           )}
@@ -783,18 +815,18 @@ export function CameraCalibrationView({
 
           <div className="p-3 rounded-xl bg-neutral-50 dark:bg-[#111318] border border-neutral-200/70 dark:border-neutral-800 flex items-center justify-between gap-2 text-xs">
             <span className="font-medium text-neutral-700 dark:text-neutral-200">
-              Count Object (Crossing Line)
+              Arah Count Object
             </span>
             <span className="font-mono font-semibold text-neutral-700 dark:text-neutral-200">
               {liveFrame?.nodeCounts && liveFrame.nodeCounts.length > 0
-                ? `Node: ${liveFrame.nodeCounts.join(' / ')}`
-                : 'Otomatis Area A ↔ B'}
+                ? `Atas → Bawah (Node: ${liveFrame.nodeCounts.join(' / ')})`
+                : 'Atas → Bawah (Area B → A)'}
             </span>
           </div>
         </div>
 
         <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
-          Ubah posisi atau sudut garis sekat langsung pada properti node <span className="font-mono font-semibold">model</span> di editor Node-RED lalu klik <span className="font-semibold">Deploy</span>. Tampilan ChickSight akan otomatis menyesuaikan garis terbaru.
+          Ubah posisi atau sudut garis sekat langsung pada properti node <span className="font-mono font-semibold">model</span> di editor Node-RED lalu klik <span className="font-semibold">Deploy</span>. Hitungan hanya bertambah saat DOC meluncur dari atas ke bawah (Area B → Area A).
         </p>
       </div>
     </div>

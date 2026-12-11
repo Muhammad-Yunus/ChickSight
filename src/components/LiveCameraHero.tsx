@@ -126,14 +126,15 @@ export function LiveCameraHero({
         const len = Math.hypot(dx, dy);
 
         if (len > 2) {
-          const ux = dx / len;
-          const uy = dy / len;
-          // Normal pointing to Area A (signedSideOfLine > 0)
+          // Orient tangent left-to-right so normal (nx, ny) always points top-to-bottom (Area A)
+          const flip = dx < -1e-6 ? -1 : 1;
+          const ux = (dx / len) * flip;
+          const uy = (dy / len) * flip;
           const nx = -uy;
           const ny = ux;
           const span = Math.max(drawW, drawH) * 2.5;
 
-          // Subtle Area A highlight synced with Node-RED model node
+          // Subtle Area A (Bawah / Zona Hitung) highlight synced with Node-RED model node
           ctx.fillStyle = idx === 0 ? 'rgba(163, 230, 53, 0.13)' : 'rgba(250, 204, 21, 0.08)';
           ctx.beginPath();
           ctx.moveTo(x1 - ux * span, y1 - uy * span);
@@ -148,30 +149,66 @@ export function LiveCameraHero({
             const my = (y1 + y2) / 2;
             ctx.font = '600 10px "JetBrains Mono", monospace';
 
-            const clampLabelX = (lx: number) =>
-              Math.min(offsetX + drawW - 52, Math.max(offsetX + 8, lx - 20));
-            const clampLabelY = (ly: number) =>
-              Math.min(offsetY + drawH - 12, Math.max(offsetY + 52, ly));
+            // Top-to-bottom direction arrow across counting line
+            const arrowStartX = mx - nx * 10;
+            const arrowStartY = my - ny * 10;
+            const arrowEndX = mx + nx * 16;
+            const arrowEndY = my + ny * 16;
+            const headLen = 6;
+            const angle = Math.atan2(arrowEndY - arrowStartY, arrowEndX - arrowStartX);
 
-            // Area A tag
-            const ax = clampLabelX(mx + nx * 22);
-            const ay = clampLabelY(my + ny * 22);
-            ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
+            ctx.save();
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.strokeStyle = 'rgba(15, 23, 42, 0.8)';
+            ctx.lineWidth = 4;
             ctx.beginPath();
-            ctx.roundRect(ax - 4, ay - 11, 46, 16, 4);
-            ctx.fill();
-            ctx.fillStyle = '#bef264';
-            ctx.fillText('Area A', ax, ay);
+            ctx.moveTo(arrowStartX, arrowStartY);
+            ctx.lineTo(arrowEndX, arrowEndY);
+            ctx.moveTo(arrowEndX, arrowEndY);
+            ctx.lineTo(
+              arrowEndX - headLen * Math.cos(angle - Math.PI / 6),
+              arrowEndY - headLen * Math.sin(angle - Math.PI / 6),
+            );
+            ctx.moveTo(arrowEndX, arrowEndY);
+            ctx.lineTo(
+              arrowEndX - headLen * Math.cos(angle + Math.PI / 6),
+              arrowEndY - headLen * Math.sin(angle + Math.PI / 6),
+            );
+            ctx.stroke();
 
-            // Area B tag
-            const bx = clampLabelX(mx - nx * 22);
-            const by = clampLabelY(my - ny * 22);
-            ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
+            ctx.strokeStyle = '#bef264';
+            ctx.lineWidth = 2;
             ctx.beginPath();
-            ctx.roundRect(bx - 4, by - 11, 46, 16, 4);
-            ctx.fill();
-            ctx.fillStyle = '#e5e7eb';
-            ctx.fillText('Area B', bx, by);
+            ctx.moveTo(arrowStartX, arrowStartY);
+            ctx.lineTo(arrowEndX, arrowEndY);
+            ctx.moveTo(arrowEndX, arrowEndY);
+            ctx.lineTo(
+              arrowEndX - headLen * Math.cos(angle - Math.PI / 6),
+              arrowEndY - headLen * Math.sin(angle - Math.PI / 6),
+            );
+            ctx.moveTo(arrowEndX, arrowEndY);
+            ctx.lineTo(
+              arrowEndX - headLen * Math.cos(angle + Math.PI / 6),
+              arrowEndY - headLen * Math.sin(angle + Math.PI / 6),
+            );
+            ctx.stroke();
+            ctx.restore();
+
+            const drawTag = (text: string, centerX: number, centerY: number, color: string) => {
+              const tw = ctx.measureText(text).width + 10;
+              const tx = Math.min(offsetX + drawW - tw - 8, Math.max(offsetX + 8, centerX - tw / 2));
+              const ty = Math.min(offsetY + drawH - 10, Math.max(offsetY + 52, centerY));
+              ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+              ctx.beginPath();
+              ctx.roundRect(tx, ty - 11, tw, 16, 4);
+              ctx.fill();
+              ctx.fillStyle = color;
+              ctx.fillText(text, tx + 5, ty);
+            };
+
+            drawTag('Area B · Atas', mx - nx * 24, my - ny * 24, '#e5e7eb');
+            drawTag('Area A · Bawah ↓', mx + nx * 30, my + ny * 30, '#bef264');
           }
         }
 
