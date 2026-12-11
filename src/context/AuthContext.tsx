@@ -83,39 +83,63 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const savedAuth = readSavedToken();
-      const detected = await detectBackendOnBoot();
-      if (cancelled) return;
+      try {
+        const savedAuth = readSavedToken();
+        const detected = await detectBackendOnBoot();
+        if (cancelled) return;
 
-      let mode: BackendMode = detected.mode;
-      let url = detected.url;
-      if (savedAuth && (mode !== savedAuth.backendMode || (savedAuth.backendMode === 'nodered' && url !== savedAuth.nodeRedUrl))) {
-        // Prefer the backend the session belongs to.
-        mode = savedAuth.backendMode;
-        url = savedAuth.nodeRedUrl;
-      }
+        let mode: BackendMode = detected.mode;
+        let url = detected.url;
 
-      setBackendMode(mode);
-      setNodeRedUrl(url);
-      await refreshStatusFor(mode, url);
-
-      if (savedAuth?.token) {
-        try {
-          const me = await requestBackend<{ user: UserProfile }>(mode, url, '/api/auth/me', { method: 'GET' }, savedAuth.token);
-          if (!cancelled) {
-            setToken(savedAuth.token);
-            setUser(me.user);
-            setHasUsers(true);
+        if (savedAuth) {
+          if (savedAuth.backendMode === 'local') {
+            if (detected.mode !== 'nodered') {
+              mode = 'local';
+              url = '';
+            }
+          } else if (savedAuth.backendMode === 'nodered') {
+            if (detected.mode === 'nodered') {
+              // Use the currently reachable Node-RED URL (e.g. new Wi-Fi IP)
+              mode = 'nodered';
+              url = detected.url;
+            } else if (savedAuth.nodeRedUrl && (await testNodeRedUrl(savedAuth.nodeRedUrl, 1500))) {
+              mode = 'nodered';
+              url = savedAuth.nodeRedUrl;
+            }
           }
-        } catch (err) {
-          if (err instanceof UnauthorizedError) {
-            persistToken(null, mode, url);
-          }
-          // network/other errors: keep token stored; user can retry by reloading
         }
-      }
 
-      if (!cancelled) setLoading(false);
+        if (cancelled) return;
+        setBackendMode(mode);
+        setNodeRedUrl(url);
+        await refreshStatusFor(mode, url);
+
+        if (savedAuth?.token && mode === savedAuth.backendMode) {
+          try {
+            const me = await requestBackend<{ user: UserProfile }>(
+              mode,
+              url,
+              '/api/auth/me',
+              { method: 'GET' },
+              savedAuth.token,
+            );
+            if (!cancelled) {
+              setToken(savedAuth.token);
+              setUser(me.user);
+              setHasUsers(true);
+              if (mode === 'nodered' && url !== savedAuth.nodeRedUrl) {
+                persistToken(savedAuth.token, mode, url);
+              }
+            }
+          } catch (err) {
+            if (err instanceof UnauthorizedError) {
+              persistToken(null, mode, url);
+            }
+          }
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     })();
     return () => {
       cancelled = true;

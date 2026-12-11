@@ -39,8 +39,12 @@ export function AuthScreen({ darkMode, onToggleDark }: AuthScreenProps) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const defaultServerUrl =
+    typeof window !== 'undefined' && window.location.hostname
+      ? `http://${window.location.hostname}:1880`
+      : '';
   const [serverOpen, setServerOpen] = useState(false);
-  const [serverInput, setServerInput] = useState(nodeRedUrl || 'http://192.168.1.117:1880');
+  const [serverInput, setServerInput] = useState(nodeRedUrl || defaultServerUrl);
   const [scanningServer, setScanningServer] = useState(false);
   const [connectingServer, setConnectingServer] = useState(false);
   const [foundServers, setFoundServers] = useState<string[]>([]);

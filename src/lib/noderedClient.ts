@@ -140,13 +140,28 @@ export function saveNodeRedUrl(url: string) {
   }
 }
 
-export async function testNodeRedUrl(url: string, timeoutMs = 5000): Promise<boolean> {
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 5000,
+): Promise<Response> {
+  if (typeof AbortController === 'undefined') {
+    return fetch(url, init);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function testNodeRedUrl(url: string, timeoutMs = 2000): Promise<boolean> {
   const base = normalizeNodeRedUrl(url);
   if (!base) return false;
   try {
-    const res = await fetch(`${base}/api/health`, {
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const res = await fetchWithTimeout(`${base}/api/health`, {}, timeoutMs);
     if (!res.ok) return false;
     const json = (await res.json()) as { ok?: boolean; backend?: string };
     return json.ok === true && json.backend === 'nodered';
@@ -156,31 +171,46 @@ export async function testNodeRedUrl(url: string, timeoutMs = 5000): Promise<boo
 }
 
 export async function detectBackendOnBoot(): Promise<{ mode: BackendMode; url: string }> {
-  const saved = getSavedNodeRedUrl();
-  if (saved) {
-    const ok = await testNodeRedUrl(saved, 5000);
-    if (ok) return { mode: 'nodered', url: saved };
+  if (typeof window === 'undefined') {
+    return { mode: 'local', url: '' };
   }
 
-  if (typeof window !== 'undefined') {
-    if (window.location.port === '1880') {
-      const origin = window.location.origin;
-      if (await testNodeRedUrl(origin, 5000)) {
-        return { mode: 'nodered', url: origin };
-      }
-    }
+  const saved = getSavedNodeRedUrl();
+  const currentCandidates: string[] = [];
 
-    if (window.location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(window.location.hostname)) {
-      const sameHost1880 = `http://${window.location.hostname}:1880`;
-      if (await testNodeRedUrl(sameHost1880, 1500)) {
-        return { mode: 'nodered', url: sameHost1880 };
-      }
-    }
+  if (window.location.port === '1880') {
+    currentCandidates.push(window.location.origin);
+  } else if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+    currentCandidates.push(window.location.origin);
+  }
 
-    // Dev fallback: probe common LAN Node-RED host used by this project.
-    if (await testNodeRedUrl('http://192.168.1.117:1880', 5000)) {
-      return { mode: 'nodered', url: 'http://192.168.1.117:1880' };
+  if (window.location.protocol === 'http:' && window.location.hostname) {
+    const sameHost1880 = `http://${window.location.hostname}:1880`;
+    if (!currentCandidates.includes(sameHost1880)) {
+      currentCandidates.push(sameHost1880);
     }
+  }
+
+  // Probe current host candidates in parallel first so switching Ethernet -> Wi-Fi auto-binds to the new IP
+  const currentResults = await Promise.all(
+    currentCandidates.map(async (url) => ((await testNodeRedUrl(url, 1500)) ? url : null)),
+  );
+  const currentMatch = currentResults.find((u): u is string => u !== null);
+
+  if (saved) {
+    if (saved === currentMatch) {
+      return { mode: 'nodered', url: saved };
+    }
+    if (await testNodeRedUrl(saved, 1500)) {
+      return { mode: 'nodered', url: saved };
+    }
+    // Clear stale IP (e.g. old Ethernet IP after moving to Wi-Fi)
+    saveNodeRedUrl('');
+  }
+
+  if (currentMatch) {
+    saveNodeRedUrl(currentMatch);
+    return { mode: 'nodered', url: currentMatch };
   }
 
   return { mode: 'local', url: '' };
@@ -198,11 +228,10 @@ export async function scanNodeRedServers(): Promise<string[]> {
   candidates.add('http://localhost:1880');
   candidates.add('http://127.0.0.1:1880');
   candidates.add('http://192.168.42.1:1880');
-  candidates.add('http://192.168.1.117:1880');
   candidates.add('http://recamera.local:1880');
 
   const results = await Promise.all(
-    Array.from(candidates).map(async (url) => ((await testNodeRedUrl(url, 5000)) ? url : null)),
+    Array.from(candidates).map(async (url) => ((await testNodeRedUrl(url, 2000)) ? url : null)),
   );
   return results.filter((u): u is string => u !== null);
 }
@@ -612,7 +641,7 @@ export async function requestBackend<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(`${base}${path}`, { ...init, headers });
+  const res = await fetchWithTimeout(`${base}${path}`, { ...init, headers }, 8000);
   if (res.status === 401) {
     throw new UnauthorizedError();
   }

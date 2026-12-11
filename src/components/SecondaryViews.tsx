@@ -46,11 +46,19 @@ export function CameraCalibrationView({
   const [devices, setDevices] = useState<DiscoveredCameraClient[]>([]);
   const [pairingId, setPairingId] = useState<string | null>(null);
   const [showManual, setShowManual] = useState(false);
-  const [serverInput, setServerInput] = useState(nodeRedUrl || 'http://192.168.42.1:1880');
+  const defaultServerUrl =
+    typeof window !== 'undefined' && window.location.hostname
+      ? `http://${window.location.hostname}:1880`
+      : 'http://192.168.42.1:1880';
+  const [serverInput, setServerInput] = useState(nodeRedUrl || defaultServerUrl);
   const [foundServers, setFoundServers] = useState<string[]>([]);
   const [scanningServer, setScanningServer] = useState(false);
   const [connectingServer, setConnectingServer] = useState(false);
   const [serverMsg, setServerMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (nodeRedUrl) setServerInput(nodeRedUrl);
+  }, [nodeRedUrl]);
 
   const [form, setForm] = useState({
     name: config.name,
