@@ -1,4 +1,4 @@
-import type { LineOrientation } from '../types';
+import type { CountingLine } from '../types';
 
 export interface ParsedBox {
   /** Normalized top-left x in [0, 1] */
@@ -13,12 +13,14 @@ export interface ParsedBox {
   conf: number;
   label: string;
   trackId?: string | number;
-  /** Whether the chick center has passed the chute counting line */
+  /** Whether the chick center lies on Area A side of the Node-RED model counting line */
   pastLine: boolean;
 }
 
 export interface ParsedDetectionFrame {
   boxes: ParsedBox[];
+  lines: CountingLine[];
+  nodeCounts?: number[];
   totalCount: number;
   inZoneCount: number;
   avgConfidence: number;
@@ -33,8 +35,6 @@ export interface ParsedDetectionFrame {
 
 export interface ParseOptions {
   confidenceThreshold?: number;
-  lineOrientation?: LineOrientation;
-  linePosition?: number;
   coordFormat?: 'center' | 'topleft';
   defaultFrameWidth?: number;
   defaultFrameHeight?: number;
@@ -46,8 +46,116 @@ function clamp01(val: number): number {
 }
 
 /**
- * Parses live JSON payloads from edge camera WebSocket (port 8090) & Node-RED frames
- * for chute/slide DOC counting along a single counting line.
+ * Signed 2D cross product relative to directed line (x1,y1) -> (x2,y2).
+ * Matches SSCMA model node Area A (> 0) vs Area B (< 0) in image coordinates.
+ */
+export function signedSideOfLine(px: number, py: number, line: CountingLine): number {
+  return (line.x2 - line.x1) * (py - line.y1) - (line.y2 - line.y1) * (px - line.x1);
+}
+
+/**
+ * Returns true if segment (prevX, prevY) -> (currX, currY) crosses counting line segment.
+ * Handles horizontal, vertical, and arbitrary angled lines drawn in Node-RED model node.
+ */
+export function didTrackCrossLine(
+  prevX: number,
+  prevY: number,
+  currX: number,
+  currY: number,
+  line: CountingLine,
+): boolean {
+  const dx1 = currX - prevX;
+  const dy1 = currY - prevY;
+  const dx2 = line.x2 - line.x1;
+  const dy2 = line.y2 - line.y1;
+
+  if (Math.abs(dx2) < 1e-6 && Math.abs(dy2) < 1e-6) return false;
+
+  const s1 = signedSideOfLine(prevX, prevY, line);
+  const s2 = signedSideOfLine(currX, currY, line);
+
+  // Require real crossing from one side of the line to the opposite side
+  if (Math.abs(s1) < 1e-6 || Math.abs(s2) < 1e-6) return false;
+  if (s1 * s2 >= 0) return false;
+
+  const denom = dx1 * dy2 - dy1 * dx2;
+  if (Math.abs(denom) < 1e-9) return false;
+
+  const rx = line.x1 - prevX;
+  const ry = line.y1 - prevY;
+  const t = (rx * dy2 - ry * dx2) / denom;
+  const u = (rx * dy1 - ry * dx1) / denom;
+
+  return t >= -0.001 && t <= 1.001 && u >= -0.03 && u <= 1.03;
+}
+
+function parseLinesArray(rawLines: unknown): CountingLine[] {
+  if (!Array.isArray(rawLines)) return [];
+  const result: CountingLine[] = [];
+
+  for (const item of rawLines) {
+    if (Array.isArray(item) && item.length >= 4) {
+      // SSCMA model node sends percentages [0..100]: line[k] * 0.01 * resolution
+      const x1 = clamp01(Number(item[0]) * 0.01);
+      const y1 = clamp01(Number(item[1]) * 0.01);
+      const x2 = clamp01(Number(item[2]) * 0.01);
+      const y2 = clamp01(Number(item[3]) * 0.01);
+      if ([x1, y1, x2, y2].every(Number.isFinite)) {
+        result.push({
+          x1: Number(x1.toFixed(4)),
+          y1: Number(y1.toFixed(4)),
+          x2: Number(x2.toFixed(4)),
+          y2: Number(y2.toFixed(4)),
+        });
+      }
+    } else if (item && typeof item === 'object') {
+      const obj = item as Record<string, unknown>;
+      const rx1 = Number(obj.x1);
+      const ry1 = Number(obj.y1);
+      const rx2 = Number(obj.x2);
+      const ry2 = Number(obj.y2);
+      if ([rx1, ry1, rx2, ry2].every(Number.isFinite)) {
+        const isPct = rx1 > 1.05 || ry1 > 1.05 || rx2 > 1.05 || ry2 > 1.05;
+        const scale = isPct ? 0.01 : 1;
+        result.push({
+          x1: Number(clamp01(rx1 * scale).toFixed(4)),
+          y1: Number(clamp01(ry1 * scale).toFixed(4)),
+          x2: Number(clamp01(rx2 * scale).toFixed(4)),
+          y2: Number(clamp01(ry2 * scale).toFixed(4)),
+        });
+      }
+    }
+  }
+
+  return result;
+}
+
+function parseNodeCounts(data: Record<string, unknown>, root: Record<string, unknown>): number[] | undefined {
+  const rawCounts = data.counts ?? data.count ?? root.counts ?? root.count;
+  if (typeof rawCounts === 'number' && Number.isFinite(rawCounts)) {
+    return [Math.max(0, Math.round(rawCounts))];
+  }
+  if (Array.isArray(rawCounts)) {
+    const flat: number[] = [];
+    for (const entry of rawCounts) {
+      if (typeof entry === 'number' && Number.isFinite(entry)) {
+        flat.push(Math.max(0, Math.round(entry)));
+      } else if (Array.isArray(entry)) {
+        for (const sub of entry) {
+          if (typeof sub === 'number' && Number.isFinite(sub)) {
+            flat.push(Math.max(0, Math.round(sub)));
+          }
+        }
+      }
+    }
+    return flat.length > 0 ? flat : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Parses live JSON payloads from edge camera WebSocket (port 8090) & Node-RED frames,
+ * consuming counting lines (data.lines) and tracking IDs (data.tracks) directly from the Node-RED model node.
  */
 export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): ParsedDetectionFrame | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -59,8 +167,6 @@ export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): Par
       : root;
 
   const threshold = clamp01(opts.confidenceThreshold ?? 0.45);
-  const lineOrientation: LineOrientation = opts.lineOrientation === 'vertical' ? 'vertical' : 'horizontal';
-  const linePosition = clamp01(opts.linePosition ?? 0.55);
   const coordFormat = opts.coordFormat ?? 'center';
 
   const resArr = Array.isArray(data.resolution)
@@ -85,6 +191,10 @@ export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): Par
   );
   if (!Number.isFinite(frameWidth) || frameWidth <= 0) frameWidth = 640;
   if (!Number.isFinite(frameHeight) || frameHeight <= 0) frameHeight = 480;
+
+  const parsedLines = parseLinesArray(data.lines ?? root.lines);
+  const nodeCounts = parseNodeCounts(data, root);
+  const primaryLine = parsedLines.length > 0 ? parsedLines[0] : null;
 
   let rawList: unknown[] = [];
   if (Array.isArray(data.boxes) && data.boxes.length > 0) {
@@ -224,8 +334,7 @@ export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): Par
       cy = clamp01(topLeftY + nh / 2);
     }
 
-    const axisPos = lineOrientation === 'vertical' ? cx : cy;
-    const pastLine = axisPos >= linePosition;
+    const pastLine = primaryLine ? signedSideOfLine(cx, cy, primaryLine) >= 0 : false;
     if (pastLine) inZoneCount++;
 
     confSum += conf;
@@ -246,6 +355,8 @@ export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): Par
 
   return {
     boxes: parsedBoxes,
+    lines: parsedLines,
+    nodeCounts,
     totalCount,
     inZoneCount,
     avgConfidence,

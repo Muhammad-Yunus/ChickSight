@@ -86,12 +86,12 @@ chicksight/
 ### How Data Flows
 
 1. **Edge Camera (`ws://<camera-ip>:8090`)**
-   - Faces the DOC chute (*prosotan*) and streams real-time base64 JPEG frames, `resolution: [w, h]`, bounding boxes `[cx, cy, w, h, score, classIdx]`, tracking IDs, and inference timing (`perf`).
-   - Connects directly to the browser via WebSocket (supports AP hotspot `192.168.42.1:8090` and LAN IPs) **and/or** directly into Node-RED's `:8090` WebSocket listener.
+   - Faces the DOC chute (*prosotan*) and streams real-time base64 JPEG frames, `resolution: [w, h]`, bounding boxes `[cx, cy, w, h, score, classIdx]`, tracking IDs (`data.tracks`), counting lines (`data.lines`), and inference timing (`perf`).
+   - Connects **directly from the browser** via WebSocket (supports AP hotspot `192.168.42.1:8090` and LAN IPs) without proxying heavy Base64 video frames through Node-RED.
 2. **Node-RED Full Backend (`nodered/flows.json`, Port `1880`)**
-   - **Zero extra palette dependencies** — built exclusively with core Node-RED nodes (`http in`, `http response`, `http request`, `websocket in/out`, `function`, `file`, `file in`, `inject`, `catch`, `link`).
+   - **Zero extra palette dependencies** — built exclusively with core Node-RED nodes (`http in`, `http response`, `http request`, `websocket out`, `function`, `file`, `file in`, `inject`, `catch`, `link`).
    - **Auth & Sessions**: Salted SHA-256 password hashing + Bearer token sessions (`/api/auth/register`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/me`).
-   - **Chute Counting & Telemetry**: Line-crossing `trackId` accumulator per active DOC session (`/api/batches`), chute counting line calibration (`/api/camera`), snapshot logging & CSV export (`/api/snapshots`, `/api/snapshots/export`), chute congestion/target alerts (`/api/alerts`), and `/ws/live` broadcast relay.
+   - **Chute Counting & Telemetry**: Line-crossing `trackId` accumulator per active DOC session (`/api/batches`), snapshot logging & CSV export (`/api/snapshots`, `/api/snapshots/export`), chute congestion/target alerts (`/api/alerts`), optional HTTP ingest (`/api/ingest/detections`), and lightweight metadata `/ws/live` broadcast.
    - **Persistence**: Automatically persists state to `chicksight-db.json` on disk via core `file` / `file in` nodes.
    - **AI Inspector**: Calls Gemini 2.5 Flash REST API (`/api/ai/analyze`) with live chute telemetry and optional JPEG frame inspection.
 3. **Full-Frontend React PWA (Port `3000` / Static `dist/`)**
@@ -149,7 +149,7 @@ This generates the complete, self-contained static PWA bundle inside `dist/` (in
 
 1. Open your Node-RED editor (`http://<your-server-ip>:1880`).
 2. Open the top-right menu → **Import** → select **`nodered/flows.json`** → click **Import**.
-3. *(Optional)* To point Node-RED directly at a remote camera, double-click the **`reCamera Stream (:8090)`** node and update `ws://127.0.0.1:8090` to your camera IP (e.g., `ws://192.168.42.1:8090`).
+3. On your reCamera **`model`** node, enable **Assign ID to Object**, **Count Object**, and **Draw line for section**, and position the Area A/B counting line across the chute.
 4. *(Optional)* To enable the AI Inspector chat, export `GEMINI_API_KEY` in the environment running Node-RED.
 5. Click **Deploy**. Verify health at `http://<your-server-ip>:1880/api/health`.
 

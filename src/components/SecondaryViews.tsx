@@ -1,13 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowRight,
   Camera,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Download,
+  GitCommitHorizontal,
   Loader2,
   Plus,
   Radar,
@@ -23,17 +22,19 @@ import type {
   DetectionSnapshot,
   DiscoveredCameraClient,
   DocBatch,
-  LineOrientation,
+  LiveDetectionState,
 } from '../types';
 
 export function CameraCalibrationView({
   config,
+  liveFrame,
   onSaved,
   directWsConnected,
   directWsError,
   onReconnectDirectWs,
 }: {
   config: CameraConfig;
+  liveFrame: LiveDetectionState | null;
   onSaved: (updated: CameraConfig) => void;
   directWsConnected: boolean;
   directWsError: string | null;
@@ -56,8 +57,6 @@ export function CameraCalibrationView({
     wsUrl: config.wsUrl,
     mjpegUrl: config.mjpegUrl,
     coordFormat: config.coordFormat,
-    lineOrientation: config.lineOrientation,
-    linePosition: config.linePosition,
   });
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -69,8 +68,6 @@ export function CameraCalibrationView({
       wsUrl: config.wsUrl,
       mjpegUrl: config.mjpegUrl,
       coordFormat: config.coordFormat,
-      lineOrientation: config.lineOrientation,
-      linePosition: config.linePosition,
     });
   }, [config]);
 
@@ -227,13 +224,11 @@ export function CameraCalibrationView({
           mjpegUrl: form.mjpegUrl,
           modelName: 'Deteksi DOC Prosotan',
           coordFormat: form.coordFormat,
-          lineOrientation: form.lineOrientation,
-          linePosition: Number(form.linePosition),
         }),
       });
       onSaved(updated);
       onReconnectDirectWs();
-      setStatusMsg('Pengaturan kamera dan garis hitung prosotan berhasil disimpan.');
+      setStatusMsg('Pengaturan alamat kamera berhasil disimpan.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan');
     } finally {
@@ -242,7 +237,35 @@ export function CameraCalibrationView({
   };
 
   const isCameraConfigured = Boolean(config.wsUrl || config.mjpegUrl);
-  const isVertical = form.lineOrientation === 'vertical';
+  const nodeLines = liveFrame?.lines ?? [];
+  const primaryLine = nodeLines[0] ?? null;
+  const trackedBoxes = (liveFrame?.boxes ?? []).filter(
+    (b) => b.trackId !== undefined && b.trackId !== null,
+  );
+
+  let areaAPolygonPoints = '';
+  if (primaryLine) {
+    const x1 = primaryLine.x1 * 100;
+    const y1 = primaryLine.y1 * 100;
+    const x2 = primaryLine.x2 * 100;
+    const y2 = primaryLine.y2 * 100;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len > 0.1) {
+      const ux = dx / len;
+      const uy = dy / len;
+      const nx = -uy;
+      const ny = ux;
+      const span = 240;
+      areaAPolygonPoints = [
+        `${x1 - ux * span},${y1 - uy * span}`,
+        `${x2 + ux * span},${y2 + uy * span}`,
+        `${x2 + ux * span + nx * span},${y2 + uy * span + ny * span}`,
+        `${x1 - ux * span + nx * span},${y1 - uy * span + ny * span}`,
+      ].join(' ');
+    }
+  }
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -607,120 +630,173 @@ export function CameraCalibrationView({
         </div>
       </div>
 
-      {/* RIGHT: Interactive Chute Counting Line Calibration Preview */}
-      <form
-        onSubmit={handleSaveCalibration}
-        className="lg:col-span-5 rounded-[24px] bg-white dark:bg-[#181b21] p-5 sm:p-6 shadow-[0_2px_16px_-2px_rgba(0,0,0,0.04)] flex flex-col justify-between gap-4"
-      >
-        <div>
-          <h3 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-            Atur Garis Hitung Prosotan
-          </h3>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-            Geser garis kuning agar tepat memotong lintasan anak ayam yang meluncur turun di prosotan.
-          </p>
+      {/* RIGHT: Live Node-RED Model Node Line & Tracking Sync Status */}
+      <div className="lg:col-span-5 rounded-[24px] bg-white dark:bg-[#181b21] p-5 sm:p-6 shadow-[0_2px_16px_-2px_rgba(0,0,0,0.04)] flex flex-col justify-between gap-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+              Garis &amp; Tracking dari Node-RED
+            </h3>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+              Posisi garis sekat (Area A / Area B) dan ID tracking diatur langsung dari node <span className="font-mono">model</span> di Node-RED.
+            </p>
+          </div>
+          <div
+            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+              primaryLine
+                ? 'bg-yellow-400 text-neutral-950'
+                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-400'
+            }`}
+          >
+            <GitCommitHorizontal className="w-4 h-4" />
+          </div>
         </div>
 
-        {/* Chute Simulation Preview */}
-        <div className="relative aspect-video rounded-2xl bg-[#14171c] overflow-hidden border border-neutral-200 dark:border-neutral-800">
-          {/* Shaded pass zone */}
-          {isVertical ? (
-            <div
-              style={{ left: `${form.linePosition * 100}%`, right: 0 }}
-              className="absolute top-0 bottom-0 bg-yellow-400/10"
-            />
-          ) : (
-            <div
-              style={{ top: `${form.linePosition * 100}%`, bottom: 0 }}
-              className="absolute left-0 right-0 bg-yellow-400/10"
-            />
-          )}
+        {/* Live Node-RED Section Line Preview */}
+        <div className="relative aspect-square max-h-[280px] w-full mx-auto rounded-2xl bg-[#14171c] overflow-hidden border border-neutral-200 dark:border-neutral-800">
+          <svg
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="w-full h-full block"
+          >
+            <defs>
+              <clipPath id="node-line-frame-clip">
+                <rect x="0" y="0" width="100" height="100" />
+              </clipPath>
+            </defs>
 
-          {/* Slide flow direction cue */}
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-35">
-            {isVertical ? (
-              <ArrowRight className="w-10 h-10 text-yellow-300" />
-            ) : (
-              <ArrowDown className="w-10 h-10 text-yellow-300" />
+            {/* Subtle alignment grid */}
+            <g stroke="rgba(255,255,255,0.06)" strokeWidth="0.4">
+              <line x1="25" y1="0" x2="25" y2="100" />
+              <line x1="50" y1="0" x2="50" y2="100" />
+              <line x1="75" y1="0" x2="75" y2="100" />
+              <line x1="0" y1="25" x2="100" y2="25" />
+              <line x1="0" y1="50" x2="100" y2="50" />
+              <line x1="0" y1="75" x2="100" y2="75" />
+            </g>
+
+            {primaryLine && (
+              <g clipPath="url(#node-line-frame-clip)">
+                {areaAPolygonPoints && (
+                  <polygon
+                    points={areaAPolygonPoints}
+                    fill="rgba(163, 230, 53, 0.20)"
+                  />
+                )}
+                {nodeLines.map((ln, idx) => (
+                  <g key={idx}>
+                    <line
+                      x1={ln.x1 * 100}
+                      y1={ln.y1 * 100}
+                      x2={ln.x2 * 100}
+                      y2={ln.y2 * 100}
+                      stroke="#facc15"
+                      strokeWidth="1.5"
+                    />
+                    <circle
+                      cx={ln.x1 * 100}
+                      cy={ln.y1 * 100}
+                      r="2.4"
+                      fill="#18181b"
+                      stroke="#facc15"
+                      strokeWidth="1"
+                    />
+                    <circle
+                      cx={ln.x2 * 100}
+                      cy={ln.y2 * 100}
+                      r="2.4"
+                      fill="#18181b"
+                      stroke="#facc15"
+                      strokeWidth="1"
+                    />
+                  </g>
+                ))}
+              </g>
             )}
-          </div>
 
-          {/* Counting Line */}
-          {isVertical ? (
-            <div
-              style={{ left: `${form.linePosition * 100}%` }}
-              className="absolute top-0 bottom-0 w-0.5 bg-yellow-400 shadow-[0_0_10px_rgba(250,204,21,0.75)]"
-            />
-          ) : (
-            <div
-              style={{ top: `${form.linePosition * 100}%` }}
-              className="absolute left-0 right-0 h-0.5 bg-yellow-400 shadow-[0_0_10px_rgba(250,204,21,0.75)]"
-            />
-          )}
+            {/* Live Tracked Bounding Boxes */}
+            {(liveFrame?.boxes ?? []).map((box, idx) => (
+              <rect
+                key={idx}
+                x={box.x * 100}
+                y={box.y * 100}
+                width={Math.max(2, box.w * 100)}
+                height={Math.max(2, box.h * 100)}
+                fill={box.pastLine ? 'rgba(163, 230, 53, 0.18)' : 'rgba(250, 204, 21, 0.15)'}
+                stroke={box.pastLine ? '#bef264' : '#facc15'}
+                strokeWidth="0.9"
+                rx="1"
+              />
+            ))}
+          </svg>
 
-          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-black/65 text-[10px] font-mono text-yellow-300">
-            Garis Hitung · {Math.round(form.linePosition * 100)}%
+          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-black/70 text-[10px] font-mono text-yellow-300">
+            {primaryLine
+              ? `Node Line · (${Math.round(primaryLine.x1 * 100)}%, ${Math.round(primaryLine.y1 * 100)}%) → (${Math.round(primaryLine.x2 * 100)}%, ${Math.round(primaryLine.y2 * 100)}%)`
+              : 'Menunggu data.lines dari Node-RED'}
           </div>
-          <div className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-md bg-black/65 text-[10px] font-mono text-neutral-300">
-            Zona Terhitung
-          </div>
-        </div>
-
-        <div className="space-y-4">
-          <div>
-            <span className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1.5">
-              Arah Garis Hitung Prosotan
-            </span>
-            <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  { id: 'horizontal', label: 'Mendatar (Atas ↓ Bawah)' },
-                  { id: 'vertical', label: 'Tegak (Kiri → Kanan)' },
-                ] as Array<{ id: LineOrientation; label: string }>
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setForm({ ...form, lineOrientation: opt.id })}
-                  className={`h-10 px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
-                    form.lineOrientation === opt.id
-                      ? 'bg-yellow-400 border-yellow-400 text-neutral-950'
-                      : 'bg-neutral-50 dark:bg-[#111318] border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div className="flex justify-between text-xs mb-1">
-              <span className="text-neutral-600 dark:text-neutral-300">
-                Posisi Garis Hitung ({isVertical ? 'Kiri - Kanan' : 'Atas - Bawah'})
+          {primaryLine && (
+            <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5 text-[10px] font-mono">
+              <span className="px-2 py-0.5 rounded bg-lime-400/20 text-lime-200 border border-lime-400/30">
+                Area A
               </span>
-              <span className="font-mono font-semibold tabular-nums">{Math.round(form.linePosition * 100)}%</span>
+              <span className="px-2 py-0.5 rounded bg-white/10 text-neutral-300 border border-white/10">
+                Area B
+              </span>
             </div>
-            <input
-              type="range"
-              min="0.15"
-              max="0.85"
-              step="0.01"
-              value={form.linePosition}
-              onChange={(e) => setForm({ ...form, linePosition: Number(e.target.value) })}
-              className="w-full accent-yellow-500"
-            />
+          )}
+        </div>
+
+        {/* Node-RED Model Node Capabilities Status */}
+        <div className="space-y-2.5">
+          <div className="p-3 rounded-xl bg-neutral-50 dark:bg-[#111318] border border-neutral-200/70 dark:border-neutral-800 flex items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-neutral-700 dark:text-neutral-200">
+              Draw line for section
+            </span>
+            <span
+              className={`font-mono font-semibold ${
+                primaryLine ? 'text-yellow-700 dark:text-yellow-400' : 'text-neutral-400'
+              }`}
+            >
+              {primaryLine ? `${nodeLines.length} garis aktif` : 'Belum diterima'}
+            </span>
+          </div>
+
+          <div className="p-3 rounded-xl bg-neutral-50 dark:bg-[#111318] border border-neutral-200/70 dark:border-neutral-800 flex items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-neutral-700 dark:text-neutral-200">
+              Assign ID to Object
+            </span>
+            <span
+              className={`font-mono font-semibold ${
+                trackedBoxes.length > 0
+                  ? 'text-yellow-700 dark:text-yellow-400'
+                  : 'text-neutral-400'
+              }`}
+            >
+              {trackedBoxes.length > 0
+                ? `${trackedBoxes.length} ID aktif`
+                : liveFrame
+                  ? 'Menunggu objek'
+                  : 'Offline'}
+            </span>
+          </div>
+
+          <div className="p-3 rounded-xl bg-neutral-50 dark:bg-[#111318] border border-neutral-200/70 dark:border-neutral-800 flex items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-neutral-700 dark:text-neutral-200">
+              Count Object (Crossing Line)
+            </span>
+            <span className="font-mono font-semibold text-neutral-700 dark:text-neutral-200">
+              {liveFrame?.nodeCounts && liveFrame.nodeCounts.length > 0
+                ? `Node: ${liveFrame.nodeCounts.join(' / ')}`
+                : 'Otomatis Area A ↔ B'}
+            </span>
           </div>
         </div>
 
-        <button
-          type="submit"
-          disabled={saving}
-          className="w-full h-10 rounded-full bg-[#facc15] hover:bg-[#fde047] text-neutral-950 text-xs font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
-        >
-          {saving ? 'Menyimpan...' : 'Simpan Garis Hitung'}
-        </button>
-      </form>
+        <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
+          Ubah posisi atau sudut garis sekat langsung pada properti node <span className="font-mono font-semibold">model</span> di editor Node-RED lalu klik <span className="font-semibold">Deploy</span>. Tampilan ChickSight akan otomatis menyesuaikan garis terbaru.
+        </p>
+      </div>
     </div>
   );
 }

@@ -40,7 +40,11 @@ import {
 } from './components/SecondaryViews';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { downloadSnapshotsCsv, getNodeRedLiveWsUrl } from './lib/noderedClient';
-import { parseRecameraPayload } from './lib/yoloParser';
+import {
+  didTrackCrossLine,
+  parseRecameraPayload,
+  signedSideOfLine,
+} from './lib/yoloParser';
 import type {
   AlertItem,
   CameraConfig,
@@ -80,11 +84,13 @@ function DashboardShell() {
   const directWsRef = useRef<WebSocket | null>(null);
   const trackHistoryRef = useRef<{
     batchId: number | null;
-    tracks: Map<string, { prevAxis: number; counted: boolean }>;
+    tracks: Map<string, { prevX: number; prevY: number; counted: boolean }>;
+    prevNodeCountSum: number | null;
     pendingDelta: number;
   }>({
     batchId: null,
     tracks: new Map(),
+    prevNodeCountSum: null,
     pendingDelta: 0,
   });
 
@@ -142,7 +148,9 @@ function DashboardShell() {
         };
         if (msg.userId && msg.userId !== user.id) return;
         if (msg.type === 'detection:frame' && msg.frame) {
-          setLiveFrame({ ...msg.frame, source: msg.source || 'recamera_ws' });
+          if (!directWsRef.current || directWsRef.current.readyState !== WebSocket.OPEN) {
+            setLiveFrame({ ...msg.frame, source: msg.source || 'recamera_ws' });
+          }
         } else if (msg.type === 'alert:new' && msg.alert) {
           setDashboard((prev) =>
             prev
@@ -173,6 +181,7 @@ function DashboardShell() {
       trackHistoryRef.current = {
         batchId: activeBatchId,
         tracks: new Map(),
+        prevNodeCountSum: null,
         pendingDelta: 0,
       };
       setSessionCrossedCount(activeBatchCounted);
@@ -253,31 +262,51 @@ function DashboardShell() {
             const raw = JSON.parse(textPayload);
             const parsed = parseRecameraPayload(raw, {
               confidenceThreshold: cameraConfig.confidenceThreshold,
-              lineOrientation: cameraConfig.lineOrientation,
-              linePosition: cameraConfig.linePosition,
               coordFormat: cameraConfig.coordFormat,
             });
             if (parsed) {
-              // Track line-crossing events along the chute counting line
+              // Track 2D line-crossing events using Node-RED model node data.lines + data.tracks
               let newlyCrossed = 0;
-              const linePos = cameraConfig.linePosition ?? 0.55;
-              const isVertical = cameraConfig.lineOrientation === 'vertical';
-              for (const box of parsed.boxes) {
-                if (box.trackId === undefined || box.trackId === null) continue;
-                const tid = String(box.trackId);
-                const axis = isVertical ? box.x + box.w / 2 : box.y + box.h / 2;
-                const prev = trackHistoryRef.current.tracks.get(tid);
-                if (!prev) {
-                  trackHistoryRef.current.tracks.set(tid, { prevAxis: axis, counted: false });
-                } else {
-                  const crossedForward = prev.prevAxis < linePos && axis >= linePos;
-                  const crossedReverse = prev.prevAxis > linePos && axis <= linePos;
-                  if (!prev.counted && (crossedForward || crossedReverse)) {
-                    prev.counted = true;
-                    newlyCrossed += 1;
+              const hasTrackIds = parsed.boxes.some(
+                (box) => box.trackId !== undefined && box.trackId !== null,
+              );
+
+              if (hasTrackIds && parsed.lines.length > 0) {
+                for (const box of parsed.boxes) {
+                  if (box.trackId === undefined || box.trackId === null) continue;
+                  const tid = String(box.trackId);
+                  const cx = box.x + box.w / 2;
+                  const cy = box.y + box.h / 2;
+                  const prev = trackHistoryRef.current.tracks.get(tid);
+                  if (!prev) {
+                    trackHistoryRef.current.tracks.set(tid, {
+                      prevX: cx,
+                      prevY: cy,
+                      counted: false,
+                    });
+                  } else {
+                    const crossed = parsed.lines.some((line) =>
+                      didTrackCrossLine(prev.prevX, prev.prevY, cx, cy, line),
+                    );
+                    if (!prev.counted && crossed) {
+                      prev.counted = true;
+                      newlyCrossed += 1;
+                    }
+                    const primaryLine = parsed.lines[0];
+                    if (Math.abs(signedSideOfLine(cx, cy, primaryLine)) > 1e-6) {
+                      prev.prevX = cx;
+                      prev.prevY = cy;
+                    }
                   }
-                  prev.prevAxis = axis;
                 }
+              } else if (parsed.lines.length === 0 && parsed.nodeCounts && parsed.nodeCounts.length > 0) {
+                // Fallback only if Draw line for section is not active and tracks are unavailable
+                const sum = parsed.nodeCounts.reduce((acc, v) => acc + v, 0);
+                const prevSum = trackHistoryRef.current.prevNodeCountSum;
+                if (prevSum !== null && sum > prevSum) {
+                  newlyCrossed = sum - prevSum;
+                }
+                trackHistoryRef.current.prevNodeCountSum = sum;
               }
 
               if (newlyCrossed > 0) {
@@ -297,11 +326,13 @@ function DashboardShell() {
                 source: 'recamera_ws',
               });
 
-              // Throttled auto-sync to Node-RED / local storage every 15s (or when crossings accumulate)
+              // Throttled telemetry/count sync to Node-RED / local storage (3s when crossings occur, 15s idle)
               const now = Date.now();
+              const hasPendingDelta = trackHistoryRef.current.pendingDelta > 0;
+              const syncIntervalMs = hasPendingDelta ? 3000 : 15000;
               if (
-                now - lastAutoSyncRef.current >= 15000 &&
-                (parsed.totalCount > 0 || trackHistoryRef.current.pendingDelta > 0 || lastAutoSyncRef.current === 0)
+                now - lastAutoSyncRef.current >= syncIntervalMs &&
+                (hasPendingDelta || parsed.totalCount > 0)
               ) {
                 lastAutoSyncRef.current = now;
                 const deltaToSync = trackHistoryRef.current.pendingDelta;
@@ -310,6 +341,7 @@ function DashboardShell() {
                   method: 'POST',
                   body: JSON.stringify({
                     boxes: parsed.boxes,
+                    lines: parsed.lines,
                     coordFormat: 'topleft',
                     width: 1,
                     height: 1,
@@ -349,8 +381,6 @@ function DashboardShell() {
   }, [
     cameraConfig?.wsUrl,
     cameraConfig?.confidenceThreshold,
-    cameraConfig?.lineOrientation,
-    cameraConfig?.linePosition,
     cameraConfig?.coordFormat,
     directWsTrigger,
     apiFetch,
@@ -365,9 +395,11 @@ function DashboardShell() {
         method: 'POST',
         body: JSON.stringify({
           boxes: liveFrame.boxes,
+          lines: liveFrame.lines,
           coordFormat: 'topleft',
           width: 1,
           height: 1,
+          crossedDelta: 0,
           inferenceMs: liveFrame.inferenceMs,
           fps: liveFrame.fps,
           source: 'manual_snapshot',
@@ -895,6 +927,7 @@ function DashboardShell() {
             ) : activeSection === 'camera' ? (
               <CameraCalibrationView
                 config={dashboard.cameraConfig}
+                liveFrame={liveFrame}
                 onSaved={(updated: CameraConfig) => {
                   setDashboard((prev) => (prev ? { ...prev, cameraConfig: updated } : prev));
                 }}

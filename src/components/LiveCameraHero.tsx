@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type {
   CameraConfig,
+  CountingLine,
   DetectedBox,
   DocBatch,
   LiveDetectionState,
@@ -46,17 +47,16 @@ export function LiveCameraHero({
   const [gaugeCollapsed, setGaugeCollapsed] = useState(false);
 
   const frameCount = liveFrame?.totalCount ?? 0;
-  const totalCount =
-    sessionCrossedCount > 0
-      ? sessionCrossedCount
-      : (activeBatch?.countedTotal ?? frameCount);
+  const totalCount = sessionCrossedCount;
   const targetCapacity = activeBatch?.targetCount ?? config.targetBoxCapacity ?? 100;
   const fillPercent =
     targetCapacity > 0 ? Math.min(100, Math.round((totalCount / targetCapacity) * 100)) : 0;
 
   const densityLabel =
-    totalCount === 0 && frameCount === 0
-      ? 'Menunggu Deteksi'
+    totalCount === 0
+      ? frameCount > 0
+        ? 'Belum Lewat Garis'
+        : 'Menunggu Deteksi'
       : totalCount > targetCapacity
         ? 'Melebihi Target'
         : totalCount >= targetCapacity
@@ -67,13 +67,14 @@ export function LiveCameraHero({
   const hasWsImage = Boolean(liveFrame?.imageBase64);
   const hasAnyVideo = hasWsImage || hasMjpeg;
   const isStreamActive = directWsConnected || wsConnected || (hasMjpeg && mjpegLoaded);
+  const activeLines = liveFrame?.lines ?? [];
 
   useEffect(() => {
     setMjpegError(false);
     setMjpegLoaded(false);
   }, [config.mjpegUrl]);
 
-  // Draw chute counting line + DOC bounding boxes aligned to actual video aspect ratio
+  // Draw counting lines from Node-RED model node (data.lines) + DOC bounding boxes (#trackId)
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -106,62 +107,105 @@ export function LiveCameraHero({
       const offsetX = (w - drawW) / 2;
       const offsetY = (h - drawH) / 2;
 
-      const isVertical = config.lineOrientation === 'vertical';
-      const pos = Math.min(0.9, Math.max(0.1, config.linePosition ?? 0.55));
+      const lines: CountingLine[] = liveFrame?.lines ?? [];
 
-      // Subtle shaded drop-off zone past the chute counting line
-      ctx.fillStyle = 'rgba(250, 204, 21, 0.07)';
-      if (isVertical) {
-        const lx = offsetX + Math.round(pos * drawW);
-        ctx.fillRect(lx, offsetY, offsetX + drawW - lx, drawH);
+      // Clip half-plane shading & line drawing strictly inside the active video area
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(offsetX, offsetY, drawW, drawH);
+      ctx.clip();
 
-        ctx.strokeStyle = 'rgba(250, 204, 21, 0.9)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([8, 6]);
+      lines.forEach((line, idx) => {
+        const x1 = offsetX + line.x1 * drawW;
+        const y1 = offsetY + line.y1 * drawH;
+        const x2 = offsetX + line.x2 * drawW;
+        const y2 = offsetY + line.y2 * drawH;
+
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+
+        if (len > 2) {
+          const ux = dx / len;
+          const uy = dy / len;
+          // Normal pointing to Area A (signedSideOfLine > 0)
+          const nx = -uy;
+          const ny = ux;
+          const span = Math.max(drawW, drawH) * 2.5;
+
+          // Subtle Area A highlight synced with Node-RED model node
+          ctx.fillStyle = idx === 0 ? 'rgba(163, 230, 53, 0.13)' : 'rgba(250, 204, 21, 0.08)';
+          ctx.beginPath();
+          ctx.moveTo(x1 - ux * span, y1 - uy * span);
+          ctx.lineTo(x2 + ux * span, y2 + uy * span);
+          ctx.lineTo(x2 + ux * span + nx * span, y2 + uy * span + ny * span);
+          ctx.lineTo(x1 - ux * span + nx * span, y1 - uy * span + ny * span);
+          ctx.closePath();
+          ctx.fill();
+
+          if (idx === 0) {
+            const mx = (x1 + x2) / 2;
+            const my = (y1 + y2) / 2;
+            ctx.font = '600 10px "JetBrains Mono", monospace';
+
+            const clampLabelX = (lx: number) =>
+              Math.min(offsetX + drawW - 52, Math.max(offsetX + 8, lx - 20));
+            const clampLabelY = (ly: number) =>
+              Math.min(offsetY + drawH - 12, Math.max(offsetY + 52, ly));
+
+            // Area A tag
+            const ax = clampLabelX(mx + nx * 22);
+            const ay = clampLabelY(my + ny * 22);
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
+            ctx.beginPath();
+            ctx.roundRect(ax - 4, ay - 11, 46, 16, 4);
+            ctx.fill();
+            ctx.fillStyle = '#bef264';
+            ctx.fillText('Area A', ax, ay);
+
+            // Area B tag
+            const bx = clampLabelX(mx - nx * 22);
+            const by = clampLabelY(my - ny * 22);
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
+            ctx.beginPath();
+            ctx.roundRect(bx - 4, by - 11, 46, 16, 4);
+            ctx.fill();
+            ctx.fillStyle = '#e5e7eb';
+            ctx.fillText('Area B', bx, by);
+          }
+        }
+
+        // Crisp counting line from Node-RED model node
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.75)';
+        ctx.lineWidth = 4.5;
         ctx.beginPath();
-        ctx.moveTo(lx, offsetY);
-        ctx.lineTo(lx, offsetY + drawH);
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
         ctx.stroke();
-        ctx.setLineDash([]);
 
-        // Label badge along vertical counting line
-        ctx.font = '600 11px "JetBrains Mono", monospace';
-        const label = 'Garis Hitung';
-        const tw = ctx.measureText(label).width + 14;
-        const bx = Math.min(offsetX + drawW - tw - 6, Math.max(offsetX + 6, lx - tw / 2));
-        const by = offsetY + drawH - 30;
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.roundRect(bx, by, tw, 22, 6);
-        ctx.fill();
-        ctx.fillStyle = '#fde047';
-        ctx.fillText(label, bx + 7, by + 15);
-      } else {
-        const ly = offsetY + Math.round(pos * drawH);
-        ctx.fillRect(offsetX, ly, drawW, offsetY + drawH - ly);
-
-        ctx.strokeStyle = 'rgba(250, 204, 21, 0.9)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([8, 6]);
-        ctx.beginPath();
-        ctx.moveTo(offsetX, ly);
-        ctx.lineTo(offsetX + drawW, ly);
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
         ctx.stroke();
-        ctx.setLineDash([]);
 
-        // Label badge along horizontal counting line
-        ctx.font = '600 11px "JetBrains Mono", monospace';
-        const label = 'Garis Hitung Prosotan';
-        const tw = ctx.measureText(label).width + 14;
-        const bx = offsetX + 12;
-        const by = Math.max(offsetY + 54, ly - 26);
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-        ctx.beginPath();
-        ctx.roundRect(bx, by, tw, 22, 6);
-        ctx.fill();
-        ctx.fillStyle = '#fde047';
-        ctx.fillText(label, bx + 7, by + 15);
-      }
+        // Endpoint handles mirroring Node-RED Draw Line widget
+        for (const [px, py] of [
+          [x1, y1],
+          [x2, y2],
+        ]) {
+          ctx.fillStyle = '#18181b';
+          ctx.beginPath();
+          ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#facc15';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+      });
+
+      ctx.restore();
 
       // Draw bounding boxes aligned to exact video rectangle
       const boxes: DetectedBox[] = liveFrame?.boxes ?? [];
@@ -171,9 +215,9 @@ export function LiveCameraHero({
         const bw = Math.max(8, box.w * drawW);
         const bh = Math.max(8, box.h * drawH);
 
-        ctx.strokeStyle = box.pastLine ? '#fde047' : '#facc15';
+        ctx.strokeStyle = box.pastLine ? '#bef264' : '#facc15';
         ctx.lineWidth = box.pastLine ? 2.5 : 2;
-        ctx.fillStyle = box.pastLine ? 'rgba(250, 204, 21, 0.18)' : 'rgba(250, 204, 21, 0.1)';
+        ctx.fillStyle = box.pastLine ? 'rgba(163, 230, 53, 0.16)' : 'rgba(250, 204, 21, 0.1)';
         ctx.beginPath();
         ctx.roundRect(bx, by, bw, bh, 4);
         ctx.fill();
@@ -183,7 +227,7 @@ export function LiveCameraHero({
         const tagText = box.trackId !== undefined ? `#${box.trackId} ${confPct}%` : `${confPct}%`;
         ctx.font = '600 10px "JetBrains Mono", monospace';
         const tw = ctx.measureText(tagText).width + 8;
-        ctx.fillStyle = '#facc15';
+        ctx.fillStyle = box.pastLine ? '#bef264' : '#facc15';
         ctx.fillRect(bx, Math.max(offsetY, by - 16), tw, 16);
         ctx.fillStyle = '#09090b';
         ctx.fillText(tagText, bx + 4, Math.max(offsetY + 11, by - 4));
@@ -196,7 +240,7 @@ export function LiveCameraHero({
     const observer = new ResizeObserver(draw);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [config.lineOrientation, config.linePosition, liveFrame, imgNaturalSize]);
+  }, [liveFrame, imgNaturalSize]);
 
   const radius = 56;
   const circumference = 2 * Math.PI * radius;
@@ -249,7 +293,7 @@ export function LiveCameraHero({
       {/* Subtle top & bottom gradient scrims for legibility */}
       <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/60 pointer-events-none" />
 
-      {/* Chute Counting Line + Bounding Box Canvas */}
+      {/* Chute Counting Line (from Node-RED) + Bounding Box Canvas */}
       <canvas
         ref={canvasRef}
         className="absolute inset-0 w-full h-full pointer-events-none"
@@ -388,11 +432,19 @@ export function LiveCameraHero({
         </div>
       )}
 
-      {/* Honest Offline / Missing Image Helper Bar */}
+      {/* Honest Offline / Missing Image / Node-RED Draw Line Helper Bar */}
       {liveFrame?.missingImage ? (
         <div className="relative z-10 px-3 sm:px-4 pb-3 sm:pb-4 flex items-center justify-between gap-3">
           <p className="text-[11px] sm:text-xs text-yellow-200/90 leading-snug">
-            Kamera terhubung dan menghitung otomatis di prosotan, namun preview gambar belum aktif di kamera.
+            {activeLines.length > 0
+              ? 'Kamera aktif menghitung sesuai garis Node-RED, namun Base64 image output belum dicentang pada node model.'
+              : 'Kamera terhubung tanpa preview gambar. Aktifkan "Base64 image output" dan "Draw line for section" di Node-RED.'}
+          </p>
+        </div>
+      ) : liveFrame && activeLines.length === 0 ? (
+        <div className="relative z-10 px-3 sm:px-4 pb-3 sm:pb-4 flex items-center justify-between gap-3">
+          <p className="text-[11px] sm:text-xs text-yellow-200/90 leading-snug">
+            Garis hitung belum diterima. Aktifkan "Draw line for section" &amp; "Assign ID to Object" pada node model di Node-RED.
           </p>
         </div>
       ) : !hasAnyVideo && !liveFrame ? (

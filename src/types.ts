@@ -7,6 +7,13 @@ export interface UserProfile {
 
 export type LineOrientation = 'horizontal' | 'vertical';
 
+export interface CountingLine {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
 export interface CameraConfig {
   id: number;
   userId: number;
@@ -17,8 +24,8 @@ export interface CameraConfig {
   coordFormat: 'center' | 'topleft';
   confidenceThreshold: number;
   targetBoxCapacity: number;
-  lineOrientation: LineOrientation;
-  linePosition: number;
+  lineOrientation?: LineOrientation;
+  linePosition?: number;
   updatedAt: string;
 }
 
@@ -35,6 +42,8 @@ export interface DetectedBox {
 
 export interface LiveDetectionState {
   boxes: DetectedBox[];
+  lines?: CountingLine[];
+  nodeCounts?: number[];
   totalCount: number;
   inZoneCount?: number;
   crossedDelta?: number;

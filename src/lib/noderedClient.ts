@@ -450,8 +450,6 @@ async function handleLocalApi<T>(path: string, init: RequestInit, token: string 
     const cfg = getOrCreateLocalCameraConfig(store, user.id);
     const parsed = parseRecameraPayload(body, {
       confidenceThreshold: cfg.confidenceThreshold,
-      lineOrientation: cfg.lineOrientation,
-      linePosition: cfg.linePosition,
       coordFormat: body.coordFormat === 'topleft' ? 'topleft' : cfg.coordFormat,
     });
     if (!parsed) throw new Error('Payload deteksi tidak valid');
@@ -479,8 +477,6 @@ async function handleLocalApi<T>(path: string, init: RequestInit, token: string 
     if (activeBatch) {
       if (crossedDelta > 0) {
         activeBatch.countedTotal += crossedDelta;
-      } else if (activeBatch.countedTotal === 0 && parsed.totalCount > 0) {
-        activeBatch.countedTotal = parsed.totalCount;
       }
       activeBatch.avgConfidence = parsed.avgConfidence;
     }
