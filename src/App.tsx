@@ -39,11 +39,12 @@ import {
   ThresholdsView,
 } from './components/SecondaryViews';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { BrowserObjectTracker } from './lib/browserTracker';
 import { downloadSnapshotsCsv, getNodeRedLiveWsUrl } from './lib/noderedClient';
 import {
-  didTrackCrossLine,
+  configToCountingLine,
+  normalizeLineDirection,
   parseRecameraPayload,
-  signedSideOfLine,
 } from './lib/yoloParser';
 import type {
   AlertItem,
@@ -82,17 +83,17 @@ function DashboardShell() {
   const [accountOpen, setAccountOpen] = useState(false);
 
   const directWsRef = useRef<WebSocket | null>(null);
-  const trackHistoryRef = useRef<{
+  const trackerRef = useRef<BrowserObjectTracker>(new BrowserObjectTracker());
+  const sessionTrackStateRef = useRef<{
     batchId: number | null;
-    tracks: Map<string, { prevX: number; prevY: number; counted: boolean }>;
-    prevNodeCountSum: number | null;
     pendingDelta: number;
+    lineKey: string;
   }>({
     batchId: null,
-    tracks: new Map(),
-    prevNodeCountSum: null,
     pendingDelta: 0,
+    lineKey: '',
   });
+  const cameraConfigRef = useRef<CameraConfig | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -172,26 +173,36 @@ function DashboardShell() {
     };
   }, [token, user, backendMode, nodeRedUrl]);
 
-  // Reset local track crossing accumulator when active session changes
+  // Reset local browser tracker when active session changes or counting line config changes
   const activeBatchId = dashboard?.activeBatch?.id ?? null;
   const activeBatchCounted = dashboard?.activeBatch?.countedTotal ?? 0;
+  const cameraConfig = dashboard?.cameraConfig ?? null;
+  cameraConfigRef.current = cameraConfig;
+
+  const lineKey = `${cameraConfig?.lineOrientation ?? 'horizontal'}:${cameraConfig?.linePosition ?? 0.55}:${cameraConfig?.lineDirection ?? 'top_to_bottom'}`;
 
   useEffect(() => {
-    if (trackHistoryRef.current.batchId !== activeBatchId) {
-      trackHistoryRef.current = {
+    if (sessionTrackStateRef.current.batchId !== activeBatchId) {
+      trackerRef.current.reset();
+      sessionTrackStateRef.current = {
         batchId: activeBatchId,
-        tracks: new Map(),
-        prevNodeCountSum: null,
         pendingDelta: 0,
+        lineKey,
       };
       setSessionCrossedCount(activeBatchCounted);
     } else {
       setSessionCrossedCount((prev) => Math.max(prev, activeBatchCounted));
     }
-  }, [activeBatchId, activeBatchCounted]);
+  }, [activeBatchId, activeBatchCounted, lineKey]);
+
+  useEffect(() => {
+    if (sessionTrackStateRef.current.lineKey && sessionTrackStateRef.current.lineKey !== lineKey) {
+      trackerRef.current.reset();
+    }
+    sessionTrackStateRef.current.lineKey = lineKey;
+  }, [lineKey]);
 
   // 2. Direct Browser WebSocket to edge camera (port 8090 binary ArrayBuffer or JSON text)
-  const cameraConfig = dashboard?.cameraConfig ?? null;
   const lastAutoSyncRef = useRef<number>(0);
 
   useEffect(() => {
@@ -246,7 +257,8 @@ function DashboardShell() {
         };
 
         ws.onmessage = async (evt) => {
-          if (isDisposed || !cameraConfig) return;
+          const activeCfg = cameraConfigRef.current;
+          if (isDisposed || !activeCfg) return;
           try {
             let textPayload = '';
             if (evt.data instanceof ArrayBuffer) {
@@ -261,87 +273,55 @@ function DashboardShell() {
 
             const raw = JSON.parse(textPayload);
             const parsed = parseRecameraPayload(raw, {
-              confidenceThreshold: cameraConfig.confidenceThreshold,
-              coordFormat: cameraConfig.coordFormat,
+              confidenceThreshold: activeCfg.confidenceThreshold,
+              coordFormat: activeCfg.coordFormat,
             });
             if (parsed) {
-              // Track 2D line-crossing events using Node-RED model node data.lines + data.tracks
-              let newlyCrossed = 0;
-              const hasTrackIds = parsed.boxes.some(
-                (box) => box.trackId !== undefined && box.trackId !== null,
+              const direction = normalizeLineDirection(
+                activeCfg.lineDirection,
+                activeCfg.lineOrientation,
+              );
+              const configuredLine = configToCountingLine(activeCfg);
+              const effectiveLines = [configuredLine];
+
+              const tracked = trackerRef.current.update(
+                parsed.boxes,
+                configuredLine,
+                direction,
               );
 
-              if (hasTrackIds && parsed.lines.length > 0) {
-                for (const box of parsed.boxes) {
-                  if (box.trackId === undefined || box.trackId === null) continue;
-                  const tid = String(box.trackId);
-                  const cx = box.x + box.w / 2;
-                  const cy = box.y + box.h / 2;
-                  const prev = trackHistoryRef.current.tracks.get(tid);
-                  if (!prev) {
-                    trackHistoryRef.current.tracks.set(tid, {
-                      prevX: cx,
-                      prevY: cy,
-                      counted: false,
-                    });
-                  } else {
-                    const crossed = parsed.lines.some((line) =>
-                      didTrackCrossLine(prev.prevX, prev.prevY, cx, cy, line),
-                    );
-                    if (!prev.counted && crossed) {
-                      prev.counted = true;
-                      newlyCrossed += 1;
-                    }
-                    const primaryLine = parsed.lines[0];
-                    if (Math.abs(signedSideOfLine(cx, cy, primaryLine)) > 1e-6) {
-                      prev.prevX = cx;
-                      prev.prevY = cy;
-                    }
-                  }
-                }
-              } else if (parsed.lines.length === 0 && parsed.nodeCounts && parsed.nodeCounts.length > 0) {
-                // Fallback only if Draw line for section is not active and tracks are unavailable
-                const sum = parsed.nodeCounts.reduce((acc, v) => acc + v, 0);
-                const prevSum = trackHistoryRef.current.prevNodeCountSum;
-                if (prevSum !== null && sum > prevSum) {
-                  newlyCrossed = sum - prevSum;
-                }
-                trackHistoryRef.current.prevNodeCountSum = sum;
-              }
-
-              if (newlyCrossed > 0) {
-                trackHistoryRef.current.pendingDelta += newlyCrossed;
-                setSessionCrossedCount((c) => c + newlyCrossed);
-              }
-              if (trackHistoryRef.current.tracks.size > 400) {
-                const keys = Array.from(trackHistoryRef.current.tracks.keys());
-                for (let k = 0; k < keys.length - 250; k++) {
-                  trackHistoryRef.current.tracks.delete(keys[k]);
-                }
+              if (tracked.newlyCrossed > 0) {
+                sessionTrackStateRef.current.pendingDelta += tracked.newlyCrossed;
+                setSessionCrossedCount((c) => c + tracked.newlyCrossed);
               }
 
               setLiveFrame({
                 ...parsed,
-                crossedDelta: newlyCrossed,
+                boxes: tracked.boxes,
+                lines: effectiveLines,
+                lineDirection: direction,
+                totalCount: tracked.boxes.length,
+                inZoneCount: tracked.inZoneCount,
+                crossedDelta: tracked.newlyCrossed,
                 source: 'recamera_ws',
               });
 
               // Throttled telemetry/count sync to Node-RED / local storage (3s when crossings occur, 15s idle)
               const now = Date.now();
-              const hasPendingDelta = trackHistoryRef.current.pendingDelta > 0;
+              const hasPendingDelta = sessionTrackStateRef.current.pendingDelta > 0;
               const syncIntervalMs = hasPendingDelta ? 3000 : 15000;
               if (
                 now - lastAutoSyncRef.current >= syncIntervalMs &&
-                (hasPendingDelta || parsed.totalCount > 0)
+                (hasPendingDelta || tracked.boxes.length > 0)
               ) {
                 lastAutoSyncRef.current = now;
-                const deltaToSync = trackHistoryRef.current.pendingDelta;
-                trackHistoryRef.current.pendingDelta = 0;
+                const deltaToSync = sessionTrackStateRef.current.pendingDelta;
+                sessionTrackStateRef.current.pendingDelta = 0;
                 void apiFetch('/api/snapshots', {
                   method: 'POST',
                   body: JSON.stringify({
-                    boxes: parsed.boxes,
-                    lines: parsed.lines,
+                    boxes: tracked.boxes,
+                    lines: effectiveLines,
                     coordFormat: 'topleft',
                     width: 1,
                     height: 1,
@@ -353,7 +333,7 @@ function DashboardShell() {
                 })
                   .then(() => fetchAllData())
                   .catch(() => {
-                    trackHistoryRef.current.pendingDelta += deltaToSync;
+                    sessionTrackStateRef.current.pendingDelta += deltaToSync;
                   });
               }
             }
@@ -380,8 +360,6 @@ function DashboardShell() {
     };
   }, [
     cameraConfig?.wsUrl,
-    cameraConfig?.confidenceThreshold,
-    cameraConfig?.coordFormat,
     directWsTrigger,
     apiFetch,
     fetchAllData,

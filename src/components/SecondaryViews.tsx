@@ -1,5 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Camera,
   Check,
   CheckCircle2,
@@ -11,17 +15,26 @@ import {
   Plus,
   Radar,
   RefreshCw,
+  RotateCcw,
   Server,
   Trash2,
   Wifi,
   WifiOff,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import {
+  configToCountingLine,
+  getLineCountingNormal,
+  getOrientationForDirection,
+  normalizeLineDirection,
+} from '../lib/yoloParser';
 import type {
   CameraConfig,
   DetectionSnapshot,
   DiscoveredCameraClient,
   DocBatch,
+  LineDirection,
+  LineOrientation,
   LiveDetectionState,
 } from '../types';
 
@@ -70,6 +83,19 @@ export function CameraCalibrationView({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const initialDir = normalizeLineDirection(config.lineDirection, config.lineOrientation);
+  const [lineOrientation, setLineOrientation] = useState<LineOrientation>(
+    getOrientationForDirection(initialDir),
+  );
+  const [lineDirection, setLineDirection] = useState<LineDirection>(initialDir);
+  const [linePosition, setLinePosition] = useState<number>(
+    Number(Math.min(0.9, Math.max(0.1, config.linePosition ?? 0.55)).toFixed(2)),
+  );
+  const [savingLine, setSavingLine] = useState(false);
+  const [lineMsg, setLineMsg] = useState<string | null>(null);
+  const previewSvgRef = useRef<SVGSVGElement | null>(null);
+  const isDraggingLineRef = useRef(false);
+
   useEffect(() => {
     setForm({
       name: config.name,
@@ -77,6 +103,10 @@ export function CameraCalibrationView({
       mjpegUrl: config.mjpegUrl,
       coordFormat: config.coordFormat,
     });
+    const nextDir = normalizeLineDirection(config.lineDirection, config.lineOrientation);
+    setLineOrientation(getOrientationForDirection(nextDir));
+    setLineDirection(nextDir);
+    setLinePosition(Number(Math.min(0.9, Math.max(0.1, config.linePosition ?? 0.55)).toFixed(2)));
   }, [config]);
 
   const probeBrowserCamera8090 = useCallback(async (): Promise<DiscoveredCameraClient[]> => {
@@ -244,29 +274,80 @@ export function CameraCalibrationView({
     }
   };
 
+  const handleSaveLineConfig = async () => {
+    setSavingLine(true);
+    setLineMsg(null);
+    setErrorMsg(null);
+    try {
+      const updated = await apiFetch<CameraConfig>('/api/camera', {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...config,
+          lineOrientation,
+          linePosition,
+          lineDirection,
+        }),
+      });
+      onSaved(updated);
+      setLineMsg('Garis hitung & arah prosotan berhasil disimpan ke konfigurasi.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan garis hitung');
+    } finally {
+      setSavingLine(false);
+    }
+  };
+
+  const handleSelectOrientation = (nextOrientation: LineOrientation) => {
+    setLineOrientation(nextOrientation);
+    setLineDirection(nextOrientation === 'vertical' ? 'left_to_right' : 'top_to_bottom');
+    setLineMsg(null);
+  };
+
+  const updateLineFromPointer = (clientX: number, clientY: number) => {
+    const el = previewSvgRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const raw =
+      lineOrientation === 'vertical'
+        ? (clientX - rect.left) / rect.width
+        : (clientY - rect.top) / rect.height;
+    const clamped = Number(Math.min(0.9, Math.max(0.1, raw)).toFixed(2));
+    setLinePosition(clamped);
+    setLineMsg(null);
+  };
+
   const isCameraConfigured = Boolean(config.wsUrl || config.mjpegUrl);
-  const nodeLines = liveFrame?.lines ?? [];
-  const primaryLine = nodeLines[0] ?? null;
+  const previewLine = configToCountingLine({
+    lineOrientation,
+    linePosition,
+    lineDirection,
+  });
   const trackedBoxes = (liveFrame?.boxes ?? []).filter(
     (b) => b.trackId !== undefined && b.trackId !== null,
   );
 
+  const dirLabels: Record<LineDirection, { before: string; after: string; short: string }> = {
+    top_to_bottom: { before: 'Atas · Masuk', after: 'Bawah · Hitung ↓', short: 'Atas → Bawah' },
+    bottom_to_top: { before: 'Bawah · Masuk', after: 'Atas · Hitung ↑', short: 'Bawah → Atas' },
+    left_to_right: { before: 'Kiri · Masuk', after: 'Kanan · Hitung →', short: 'Kiri → Kanan' },
+    right_to_left: { before: 'Kanan · Masuk', after: 'Kiri · Hitung ←', short: 'Kanan → Kiri' },
+  };
+
   let areaAPolygonPoints = '';
   let arrowData: { x1: number; y1: number; x2: number; y2: number } | null = null;
-  if (primaryLine) {
-    const x1 = primaryLine.x1 * 100;
-    const y1 = primaryLine.y1 * 100;
-    const x2 = primaryLine.x2 * 100;
-    const y2 = primaryLine.y2 * 100;
+  {
+    const x1 = previewLine.x1 * 100;
+    const y1 = previewLine.y1 * 100;
+    const x2 = previewLine.x2 * 100;
+    const y2 = previewLine.y2 * 100;
     const dx = x2 - x1;
     const dy = y2 - y1;
     const len = Math.hypot(dx, dy);
     if (len > 0.1) {
-      const flip = dx < -1e-4 ? -1 : 1;
-      const ux = (dx / len) * flip;
-      const uy = (dy / len) * flip;
-      const nx = -uy;
-      const ny = ux;
+      const ux = dx / len;
+      const uy = dy / len;
+      const { nx, ny } = getLineCountingNormal(previewLine, lineDirection);
       const span = 240;
       areaAPolygonPoints = [
         `${x1 - ux * span},${y1 - uy * span}`,
@@ -277,10 +358,10 @@ export function CameraCalibrationView({
       const mx = (x1 + x2) / 2;
       const my = (y1 + y2) / 2;
       arrowData = {
-        x1: mx - nx * 6,
-        y1: my - ny * 6,
-        x2: mx + nx * 9,
-        y2: my + ny * 9,
+        x1: mx - nx * 7,
+        y1: my - ny * 7,
+        x2: mx + nx * 10,
+        y2: my + ny * 10,
       };
     }
   }
@@ -648,41 +729,69 @@ export function CameraCalibrationView({
         </div>
       </div>
 
-      {/* RIGHT: Live Node-RED Model Node Line & Tracking Sync Status */}
+      {/* RIGHT: Interactive Browser Counting Line & Direction Calibration */}
       <div className="lg:col-span-5 rounded-[24px] bg-white dark:bg-[#181b21] p-5 sm:p-6 shadow-[0_2px_16px_-2px_rgba(0,0,0,0.04)] flex flex-col justify-between gap-4">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-              Garis &amp; Tracking dari Node-RED
+              Garis Hitung &amp; Arah Prosotan
             </h3>
             <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-              Posisi garis sekat (Area A / Area B) dan ID tracking diatur langsung dari node <span className="font-mono">model</span> di Node-RED.
+              Pelacakan ID &amp; penghitungan lintas garis berjalan penuh di browser agar YOLO reCamera tetap maksimal.
             </p>
           </div>
-          <div
-            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
-              primaryLine
-                ? 'bg-yellow-400 text-neutral-950'
-                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-400'
-            }`}
-          >
+          <div className="w-9 h-9 rounded-full bg-yellow-400 text-neutral-950 flex items-center justify-center shrink-0">
             <GitCommitHorizontal className="w-4 h-4" />
           </div>
         </div>
 
-        {/* Live Node-RED Section Line Preview */}
-        <div className="relative aspect-square max-h-[280px] w-full mx-auto rounded-2xl bg-[#14171c] overflow-hidden border border-neutral-200 dark:border-neutral-800">
+        {/* Interactive Chute Line Preview (drag/click directly to move line) */}
+        <div
+          className="relative max-h-[270px] w-full mx-auto rounded-2xl bg-[#14171c] overflow-hidden border border-neutral-200 dark:border-neutral-800 select-none touch-none"
+          style={{
+            aspectRatio:
+              liveFrame?.frameWidth && liveFrame?.frameHeight
+                ? `${liveFrame.frameWidth} / ${liveFrame.frameHeight}`
+                : '1 / 1',
+          }}
+        >
+          {liveFrame?.imageBase64 && (
+            <img
+              src={liveFrame.imageBase64}
+              alt="Preview Prosotan"
+              className="absolute inset-0 w-full h-full object-fill opacity-80 pointer-events-none"
+            />
+          )}
           <svg
+            ref={previewSvgRef}
             viewBox="0 0 100 100"
             preserveAspectRatio="none"
-            className="w-full h-full block"
+            onPointerDown={(e) => {
+              isDraggingLineRef.current = true;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              updateLineFromPointer(e.clientX, e.clientY);
+            }}
+            onPointerMove={(e) => {
+              if (isDraggingLineRef.current) {
+                updateLineFromPointer(e.clientX, e.clientY);
+              }
+            }}
+            onPointerUp={() => {
+              isDraggingLineRef.current = false;
+            }}
+            onPointerCancel={() => {
+              isDraggingLineRef.current = false;
+            }}
+            className={`relative z-10 w-full h-full block ${
+              lineOrientation === 'vertical' ? 'cursor-ew-resize' : 'cursor-ns-resize'
+            }`}
           >
             <defs>
               <clipPath id="node-line-frame-clip">
                 <rect x="0" y="0" width="100" height="100" />
               </clipPath>
               <marker
-                id="node-line-arrow-down"
+                id="node-line-arrow-dir"
                 markerWidth="5"
                 markerHeight="5"
                 refX="3.5"
@@ -694,7 +803,7 @@ export function CameraCalibrationView({
             </defs>
 
             {/* Subtle alignment grid */}
-            <g stroke="rgba(255,255,255,0.06)" strokeWidth="0.4">
+            <g stroke="rgba(255,255,255,0.08)" strokeWidth="0.4">
               <line x1="25" y1="0" x2="25" y2="100" />
               <line x1="50" y1="0" x2="50" y2="100" />
               <line x1="75" y1="0" x2="75" y2="100" />
@@ -703,56 +812,31 @@ export function CameraCalibrationView({
               <line x1="0" y1="75" x2="100" y2="75" />
             </g>
 
-            {primaryLine && (
-              <g clipPath="url(#node-line-frame-clip)">
-                {areaAPolygonPoints && (
-                  <polygon
-                    points={areaAPolygonPoints}
-                    fill="rgba(163, 230, 53, 0.20)"
-                  />
-                )}
-                {nodeLines.map((ln, idx) => (
-                  <g key={idx}>
-                    <line
-                      x1={ln.x1 * 100}
-                      y1={ln.y1 * 100}
-                      x2={ln.x2 * 100}
-                      y2={ln.y2 * 100}
-                      stroke="#facc15"
-                      strokeWidth="1.5"
-                    />
-                    <circle
-                      cx={ln.x1 * 100}
-                      cy={ln.y1 * 100}
-                      r="2.4"
-                      fill="#18181b"
-                      stroke="#facc15"
-                      strokeWidth="1"
-                    />
-                    <circle
-                      cx={ln.x2 * 100}
-                      cy={ln.y2 * 100}
-                      r="2.4"
-                      fill="#18181b"
-                      stroke="#facc15"
-                      strokeWidth="1"
-                    />
-                  </g>
-                ))}
-                {arrowData && (
-                  <line
-                    x1={arrowData.x1}
-                    y1={arrowData.y1}
-                    x2={arrowData.x2}
-                    y2={arrowData.y2}
-                    stroke="#bef264"
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                    markerEnd="url(#node-line-arrow-down)"
-                  />
-                )}
-              </g>
-            )}
+            <g clipPath="url(#node-line-frame-clip)">
+              {areaAPolygonPoints && (
+                <polygon points={areaAPolygonPoints} fill="rgba(163, 230, 53, 0.20)" />
+              )}
+              <line
+                x1={previewLine.x1 * 100}
+                y1={previewLine.y1 * 100}
+                x2={previewLine.x2 * 100}
+                y2={previewLine.y2 * 100}
+                stroke="#facc15"
+                strokeWidth="1.6"
+              />
+              {arrowData && (
+                <line
+                  x1={arrowData.x1}
+                  y1={arrowData.y1}
+                  x2={arrowData.x2}
+                  y2={arrowData.y2}
+                  stroke="#bef264"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  markerEnd="url(#node-line-arrow-dir)"
+                />
+              )}
+            </g>
 
             {/* Live Tracked Bounding Boxes */}
             {(liveFrame?.boxes ?? []).map((box, idx) => (
@@ -762,7 +846,7 @@ export function CameraCalibrationView({
                 y={box.y * 100}
                 width={Math.max(2, box.w * 100)}
                 height={Math.max(2, box.h * 100)}
-                fill={box.pastLine ? 'rgba(163, 230, 53, 0.18)' : 'rgba(250, 204, 21, 0.15)'}
+                fill={box.pastLine ? 'rgba(163, 230, 53, 0.20)' : 'rgba(250, 204, 21, 0.16)'}
                 stroke={box.pastLine ? '#bef264' : '#facc15'}
                 strokeWidth="0.9"
                 rx="1"
@@ -770,72 +854,195 @@ export function CameraCalibrationView({
             ))}
           </svg>
 
-          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-black/70 text-[10px] font-mono text-yellow-300">
-            {primaryLine
-              ? `Node Line · (${Math.round(primaryLine.x1 * 100)}%, ${Math.round(primaryLine.y1 * 100)}%) → (${Math.round(primaryLine.x2 * 100)}%, ${Math.round(primaryLine.y2 * 100)}%)`
-              : 'Menunggu data.lines dari Node-RED'}
+          <div className="pointer-events-none absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-black/75 text-[10px] font-mono text-yellow-300">
+            Geser garis · {lineOrientation === 'vertical' ? 'X' : 'Y'} = {Math.round(linePosition * 100)}%
           </div>
-          {primaryLine && (
-            <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5 text-[10px] font-mono">
-              <span className="px-2 py-0.5 rounded bg-white/10 text-neutral-300 border border-white/10">
-                Area B · Atas
+          <div className="pointer-events-none absolute bottom-2.5 right-2.5 flex items-center gap-1.5 text-[10px] font-mono">
+            <span className="px-2 py-0.5 rounded bg-black/65 text-neutral-200 border border-white/10">
+              {dirLabels[lineDirection].before}
+            </span>
+            <span className="px-2 py-0.5 rounded bg-lime-400/25 text-lime-200 border border-lime-400/35">
+              {dirLabels[lineDirection].after}
+            </span>
+          </div>
+        </div>
+
+        {/* Orientation, Direction & Position Controls */}
+        <div className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1.5">
+              Orientasi Garis
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleSelectOrientation('horizontal')}
+                className={`h-9 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                  lineOrientation === 'horizontal'
+                    ? 'bg-yellow-400 border-yellow-400 text-neutral-950'
+                    : 'bg-neutral-50 dark:bg-[#111318] border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300'
+                }`}
+              >
+                Horizontal (Mendatar)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectOrientation('vertical')}
+                className={`h-9 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                  lineOrientation === 'vertical'
+                    ? 'bg-yellow-400 border-yellow-400 text-neutral-950'
+                    : 'bg-neutral-50 dark:bg-[#111318] border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300'
+                }`}
+              >
+                Vertical (Tegak)
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1.5">
+              Arah Luncur Hitung DOC
+            </label>
+            {lineOrientation === 'horizontal' ? (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLineDirection('top_to_bottom');
+                    setLineMsg(null);
+                  }}
+                  className={`h-9 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    lineDirection === 'top_to_bottom'
+                      ? 'bg-neutral-900 dark:bg-yellow-400 border-neutral-900 dark:border-yellow-400 text-white dark:text-neutral-950'
+                      : 'bg-neutral-50 dark:bg-[#111318] border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300'
+                  }`}
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                  <span>Atas → Bawah</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLineDirection('bottom_to_top');
+                    setLineMsg(null);
+                  }}
+                  className={`h-9 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    lineDirection === 'bottom_to_top'
+                      ? 'bg-neutral-900 dark:bg-yellow-400 border-neutral-900 dark:border-yellow-400 text-white dark:text-neutral-950'
+                      : 'bg-neutral-50 dark:bg-[#111318] border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300'
+                  }`}
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                  <span>Bawah → Atas</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLineDirection('left_to_right');
+                    setLineMsg(null);
+                  }}
+                  className={`h-9 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    lineDirection === 'left_to_right'
+                      ? 'bg-neutral-900 dark:bg-yellow-400 border-neutral-900 dark:border-yellow-400 text-white dark:text-neutral-950'
+                      : 'bg-neutral-50 dark:bg-[#111318] border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300'
+                  }`}
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                  <span>Kiri → Kanan</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLineDirection('right_to_left');
+                    setLineMsg(null);
+                  }}
+                  className={`h-9 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    lineDirection === 'right_to_left'
+                      ? 'bg-neutral-900 dark:bg-yellow-400 border-neutral-900 dark:border-yellow-400 text-white dark:text-neutral-950'
+                      : 'bg-neutral-50 dark:bg-[#111318] border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300'
+                  }`}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Kanan → Kiri</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1.5">
+              <span className="font-medium text-neutral-600 dark:text-neutral-300">
+                Posisi Garis ({lineOrientation === 'vertical' ? 'Horizontal X' : 'Vertikal Y'})
               </span>
-              <span className="px-2 py-0.5 rounded bg-lime-400/20 text-lime-200 border border-lime-400/30">
-                Area A · Bawah ↓
+              <span className="font-mono font-semibold text-yellow-700 dark:text-yellow-400 tabular-nums">
+                {Math.round(linePosition * 100)}%
               </span>
             </div>
+            <input
+              type="range"
+              min="0.1"
+              max="0.9"
+              step="0.01"
+              value={linePosition}
+              onChange={(e) => {
+                setLinePosition(Number(e.target.value));
+                setLineMsg(null);
+              }}
+              className="w-full accent-yellow-500 cursor-pointer"
+            />
+          </div>
+
+          {lineMsg && (
+            <div className="rounded-xl bg-yellow-50 dark:bg-yellow-950/30 border border-yellow-200 dark:border-yellow-900/50 px-3 py-2 text-[11px] font-medium text-yellow-900 dark:text-yellow-200">
+              {lineMsg}
+            </div>
           )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleSaveLineConfig()}
+              disabled={savingLine}
+              className="flex-1 h-10 rounded-full bg-[#facc15] hover:bg-[#fde047] text-neutral-950 text-xs font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {savingLine ? 'Menyimpan...' : 'Simpan Garis & Arah'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLineOrientation('horizontal');
+                setLineDirection('top_to_bottom');
+                setLinePosition(0.55);
+                setLineMsg(null);
+              }}
+              title="Reset ke default (Horizontal 55%, Atas → Bawah)"
+              className="h-10 px-3.5 rounded-full bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-xs font-semibold text-neutral-700 dark:text-neutral-200 flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Default</span>
+            </button>
+          </div>
         </div>
 
-        {/* Node-RED Model Node Capabilities Status */}
-        <div className="space-y-2.5">
-          <div className="p-3 rounded-xl bg-neutral-50 dark:bg-[#111318] border border-neutral-200/70 dark:border-neutral-800 flex items-center justify-between gap-2 text-xs">
-            <span className="font-medium text-neutral-700 dark:text-neutral-200">
-              Draw line for section
-            </span>
-            <span
-              className={`font-mono font-semibold ${
-                primaryLine ? 'text-yellow-700 dark:text-yellow-400' : 'text-neutral-400'
-              }`}
-            >
-              {primaryLine ? `${nodeLines.length} garis aktif` : 'Belum diterima'}
-            </span>
-          </div>
-
-          <div className="p-3 rounded-xl bg-neutral-50 dark:bg-[#111318] border border-neutral-200/70 dark:border-neutral-800 flex items-center justify-between gap-2 text-xs">
-            <span className="font-medium text-neutral-700 dark:text-neutral-200">
-              Assign ID to Object
-            </span>
-            <span
-              className={`font-mono font-semibold ${
-                trackedBoxes.length > 0
-                  ? 'text-yellow-700 dark:text-yellow-400'
-                  : 'text-neutral-400'
-              }`}
-            >
+        {/* Browser Tracker Status & Node-RED Optimization Note */}
+        <div className="space-y-2 pt-1 border-t border-neutral-100 dark:border-neutral-800">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-neutral-500 dark:text-neutral-400">Pelacak Browser MOT</span>
+            <span className="font-mono font-semibold text-neutral-800 dark:text-neutral-200">
               {trackedBoxes.length > 0
-                ? `${trackedBoxes.length} ID aktif`
+                ? `${trackedBoxes.length} ID aktif · ${dirLabels[lineDirection].short}`
                 : liveFrame
-                  ? 'Menunggu objek'
-                  : 'Offline'}
+                  ? `Aktif · ${dirLabels[lineDirection].short}`
+                  : dirLabels[lineDirection].short}
             </span>
           </div>
-
-          <div className="p-3 rounded-xl bg-neutral-50 dark:bg-[#111318] border border-neutral-200/70 dark:border-neutral-800 flex items-center justify-between gap-2 text-xs">
-            <span className="font-medium text-neutral-700 dark:text-neutral-200">
-              Arah Count Object
-            </span>
-            <span className="font-mono font-semibold text-neutral-700 dark:text-neutral-200">
-              {liveFrame?.nodeCounts && liveFrame.nodeCounts.length > 0
-                ? `Atas → Bawah (Node: ${liveFrame.nodeCounts.join(' / ')})`
-                : 'Atas → Bawah (Area B → A)'}
-            </span>
-          </div>
+          <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
+            Di node <span className="font-mono font-semibold">model</span> Node-RED, biarkan <span className="font-semibold">Assign ID to Object</span>, <span className="font-semibold">Count Object</span>, dan <span className="font-semibold">Draw line for section</span> tidak dicentang agar FPS deteksi YOLO reCamera tetap optimal.
+          </p>
         </div>
-
-        <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
-          Ubah posisi atau sudut garis sekat langsung pada properti node <span className="font-mono font-semibold">model</span> di editor Node-RED lalu klik <span className="font-semibold">Deploy</span>. Hitungan hanya bertambah saat DOC meluncur dari atas ke bawah (Area B → Area A).
-        </p>
       </div>
     </div>
   );

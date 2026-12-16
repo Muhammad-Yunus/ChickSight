@@ -149,7 +149,7 @@ This generates the complete, self-contained static PWA bundle inside `dist/` (in
 
 1. Open your Node-RED editor (`http://<your-server-ip>:1880`).
 2. Open the top-right menu → **Import** → select **`nodered/flows.json`** → click **Import**.
-3. On your reCamera **`model`** node, enable **Assign ID to Object**, **Count Object**, and **Draw line for section**, and position the Area A/B counting line across the chute.
+3. On your reCamera **`model`** node, leave **Assign ID to Object**, **Count Object**, and **Draw line for section** **unchecked** so edge YOLO runs at maximum FPS and detection stability — ChickSight runs its own browser-side Multi-Object Tracker and directional counting line configured in the **Kamera & Garis** tab.
 4. *(Optional)* To enable the AI Inspector chat, export `GEMINI_API_KEY` in the environment running Node-RED.
 5. Click **Deploy**. Verify health at `http://<your-server-ip>:1880/api/health`.
 

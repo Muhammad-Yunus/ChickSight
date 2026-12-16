@@ -250,7 +250,21 @@ export function getNodeRedLiveWsUrl(nodeRedUrl: string, token: string): string |
 
 function getOrCreateLocalCameraConfig(store: LocalStore, userId: number): CameraConfig {
   const existing = store.cameraConfigs.find((c) => c.userId === userId);
-  if (existing) return existing;
+  if (existing) {
+    if (existing.lineOrientation !== 'vertical' && existing.lineOrientation !== 'horizontal') {
+      existing.lineOrientation = 'horizontal';
+    }
+    if (
+      existing.lineDirection !== 'top_to_bottom' &&
+      existing.lineDirection !== 'bottom_to_top' &&
+      existing.lineDirection !== 'left_to_right' &&
+      existing.lineDirection !== 'right_to_left'
+    ) {
+      existing.lineDirection =
+        existing.lineOrientation === 'vertical' ? 'left_to_right' : 'top_to_bottom';
+    }
+    return existing;
+  }
   const created: CameraConfig = {
     id: store.seq.config++,
     userId,
@@ -263,6 +277,7 @@ function getOrCreateLocalCameraConfig(store: LocalStore, userId: number): Camera
     targetBoxCapacity: 100,
     lineOrientation: 'horizontal',
     linePosition: 0.55,
+    lineDirection: 'top_to_bottom',
     updatedAt: new Date().toISOString(),
   };
   store.cameraConfigs.push(created);
@@ -381,7 +396,21 @@ async function handleLocalApi<T>(path: string, init: RequestInit, token: string 
     cfg.coordFormat = body.coordFormat === 'topleft' ? 'topleft' : 'center';
     cfg.confidenceThreshold = Math.min(0.99, Math.max(0.1, Number(body.confidenceThreshold ?? cfg.confidenceThreshold)));
     cfg.targetBoxCapacity = Math.min(2000, Math.max(1, Math.round(Number(body.targetBoxCapacity ?? cfg.targetBoxCapacity))));
-    cfg.lineOrientation = body.lineOrientation === 'vertical' ? 'vertical' : 'horizontal';
+    const reqDir = body.lineDirection;
+    if (
+      reqDir === 'top_to_bottom' ||
+      reqDir === 'bottom_to_top' ||
+      reqDir === 'left_to_right' ||
+      reqDir === 'right_to_left'
+    ) {
+      cfg.lineDirection = reqDir;
+      cfg.lineOrientation =
+        reqDir === 'left_to_right' || reqDir === 'right_to_left' ? 'vertical' : 'horizontal';
+    } else if (body.lineOrientation === 'vertical' || body.lineOrientation === 'horizontal') {
+      cfg.lineOrientation = body.lineOrientation;
+      cfg.lineDirection =
+        body.lineOrientation === 'vertical' ? 'left_to_right' : 'top_to_bottom';
+    }
     cfg.linePosition = Math.min(0.9, Math.max(0.1, Number(body.linePosition ?? cfg.linePosition)));
     cfg.updatedAt = new Date().toISOString();
     writeLocalStore(store);

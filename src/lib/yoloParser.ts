@@ -1,4 +1,4 @@
-import type { CountingLine } from '../types';
+import type { CameraConfig, CountingLine, LineDirection, LineOrientation } from '../types';
 
 export interface ParsedBox {
   /** Normalized top-left x in [0, 1] */
@@ -13,7 +13,7 @@ export interface ParsedBox {
   conf: number;
   label: string;
   trackId?: string | number;
-  /** Whether the chick center lies on Area A side of the Node-RED model counting line */
+  /** Whether the chick center lies on the counted side of the counting line */
   pastLine: boolean;
 }
 
@@ -45,6 +45,92 @@ function clamp01(val: number): number {
   return Math.max(0, Math.min(1, val));
 }
 
+export function normalizeLineDirection(
+  dir: unknown,
+  orientation?: LineOrientation,
+): LineDirection {
+  if (
+    dir === 'top_to_bottom' ||
+    dir === 'bottom_to_top' ||
+    dir === 'left_to_right' ||
+    dir === 'right_to_left'
+  ) {
+    return dir;
+  }
+  return orientation === 'vertical' ? 'left_to_right' : 'top_to_bottom';
+}
+
+export function getOrientationForDirection(direction: LineDirection): LineOrientation {
+  return direction === 'left_to_right' || direction === 'right_to_left'
+    ? 'vertical'
+    : 'horizontal';
+}
+
+export function configToCountingLine(
+  config?: Pick<CameraConfig, 'lineOrientation' | 'linePosition' | 'lineDirection'> | null,
+): CountingLine {
+  const dir = normalizeLineDirection(config?.lineDirection, config?.lineOrientation);
+  const orientation = getOrientationForDirection(dir);
+  const rawPos = Number(config?.linePosition ?? 0.55);
+  const pos = Number(Math.min(0.9, Math.max(0.1, Number.isFinite(rawPos) ? rawPos : 0.55)).toFixed(4));
+
+  if (orientation === 'vertical') {
+    return { x1: pos, y1: 0, x2: pos, y2: 1 };
+  }
+  return { x1: 0, y1: pos, x2: 1, y2: pos };
+}
+
+/**
+ * Returns unit normal (nx, ny) pointing toward the configured counting direction.
+ */
+export function getLineCountingNormal(
+  line: CountingLine,
+  direction: LineDirection = 'top_to_bottom',
+): { nx: number; ny: number } {
+  const dx = line.x2 - line.x1;
+  const dy = line.y2 - line.y1;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-6) return { nx: 0, ny: 1 };
+
+  let nx = -dy / len;
+  let ny = dx / len;
+
+  let tx = 0;
+  let ty = 1;
+  if (direction === 'bottom_to_top') {
+    tx = 0;
+    ty = -1;
+  } else if (direction === 'left_to_right') {
+    tx = 1;
+    ty = 0;
+  } else if (direction === 'right_to_left') {
+    tx = -1;
+    ty = 0;
+  }
+
+  const dot = nx * tx + ny * ty;
+  if (dot < -1e-6 || (Math.abs(dot) <= 1e-6 && (dx < -1e-6 || dy < -1e-6))) {
+    nx = -nx;
+    ny = -ny;
+  }
+
+  return { nx, ny };
+}
+
+/**
+ * Signed perpendicular Euclidean distance from (px, py) to `line` in normalized [0..1] units.
+ * Negative = entry side ("before" line), Positive = counted side ("after" line).
+ */
+export function signedPerpDistance(
+  px: number,
+  py: number,
+  line: CountingLine,
+  direction: LineDirection = 'top_to_bottom',
+): number {
+  const { nx, ny } = getLineCountingNormal(line, direction);
+  return (px - line.x1) * nx + (py - line.y1) * ny;
+}
+
 /**
  * Signed 2D cross product relative to directed line (x1,y1) -> (x2,y2),
  * normalized left-to-right so negative = Top side (Area B) and positive = Bottom side (Area A).
@@ -57,9 +143,8 @@ export function signedSideOfLine(px: number, py: number, line: CountingLine): nu
 }
 
 /**
- * Returns true ONLY if segment (prevX, prevY) -> (currX, currY) crosses the counting line
- * strictly from top to bottom (Area B -> Area A, +Y direction).
- * Handles horizontal and angled lines drawn in either endpoint order in Node-RED model node.
+ * Returns true ONLY if segment (prevX, prevY) -> (currX, currY) crosses `line`
+ * strictly in the configured `direction` (default: top_to_bottom).
  */
 export function didTrackCrossLine(
   prevX: number,
@@ -67,6 +152,7 @@ export function didTrackCrossLine(
   currX: number,
   currY: number,
   line: CountingLine,
+  direction: LineDirection = 'top_to_bottom',
 ): boolean {
   const dx1 = currX - prevX;
   const dy1 = currY - prevY;
@@ -75,17 +161,10 @@ export function didTrackCrossLine(
 
   if (Math.abs(dx2) < 1e-6 && Math.abs(dy2) < 1e-6) return false;
 
-  const s1 = signedSideOfLine(prevX, prevY, line);
-  const s2 = signedSideOfLine(currX, currY, line);
+  const s1 = signedPerpDistance(prevX, prevY, line, direction);
+  const s2 = signedPerpDistance(currX, currY, line, direction);
 
-  if (Math.abs(dx2) > 1e-6) {
-    // Strictly top-to-bottom: previous position above line (s1 < 0), current position below line (s2 > 0)
-    if (s1 >= -1e-6 || s2 <= 1e-6) return false;
-  } else {
-    // Fallback if line is completely vertical: require crossing + downward motion
-    if (Math.abs(s1) < 1e-6 || Math.abs(s2) < 1e-6) return false;
-    if (s1 * s2 >= 0 || currY <= prevY) return false;
-  }
+  if (s1 >= -1e-6 || s2 <= 1e-6) return false;
 
   const denom = dx1 * dy2 - dy1 * dx2;
   if (Math.abs(denom) < 1e-9) return false;
@@ -95,7 +174,7 @@ export function didTrackCrossLine(
   const t = (rx * dy2 - ry * dx2) / denom;
   const u = (rx * dy1 - ry * dx1) / denom;
 
-  return t >= -0.001 && t <= 1.001 && u >= -0.03 && u <= 1.03;
+  return t >= -0.001 && t <= 1.001 && u >= -0.05 && u <= 1.05;
 }
 
 function parseLinesArray(rawLines: unknown): CountingLine[] {
@@ -262,6 +341,24 @@ export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): Par
 
   const missingImage = !imageBase64 && Boolean(resArr);
 
+  const rawScores: number[] = [];
+  for (const item of rawList) {
+    if (Array.isArray(item) && item.length >= 5) {
+      const s = Number(item[4]);
+      if (Number.isFinite(s)) rawScores.push(s);
+    } else if (item && typeof item === 'object') {
+      const obj = item as Record<string, unknown>;
+      const rawS = obj.conf ?? obj.confidence ?? obj.score;
+      if (rawS !== undefined) {
+        const s = Number(rawS);
+        if (Number.isFinite(s)) rawScores.push(s);
+      }
+    }
+  }
+  const hasFractionIn01 = rawScores.some((s) => s > 0 && s < 1);
+  const hasScoreOver1 = rawScores.some((s) => s > 1);
+  const isPercentScale = !hasFractionIn01 && (hasScoreOver1 || Boolean(resArr));
+
   const parsedBoxes: ParsedBox[] = [];
   let inZoneCount = 0;
   let confSum = 0;
@@ -273,6 +370,7 @@ export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): Par
     let rw = 0;
     let rh = 0;
     let conf = 0;
+    let hasExplicitConf = true;
     let label = 'DOC';
     let trackId: string | number | undefined;
 
@@ -299,7 +397,9 @@ export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): Par
       ry = Number(obj.y ?? obj.cy ?? obj.top ?? 0);
       rw = Number(obj.w ?? obj.width ?? 0);
       rh = Number(obj.h ?? obj.height ?? 0);
-      conf = Number(obj.conf ?? obj.confidence ?? obj.score ?? 1);
+      const rawScore = obj.conf ?? obj.confidence ?? obj.score;
+      hasExplicitConf = rawScore !== undefined;
+      conf = hasExplicitConf ? Number(rawScore) : 1;
       if (typeof obj.label === 'string' && obj.label.trim()) {
         label = obj.label.trim();
       } else if (typeof obj.class === 'string' && obj.class.trim()) {
@@ -317,7 +417,9 @@ export function parseRecameraPayload(raw: unknown, opts: ParseOptions = {}): Par
     }
 
     if (![rx, ry, rw, rh, conf].every(Number.isFinite)) continue;
-    if (conf > 1 && conf <= 100) conf = conf / 100;
+    if (hasExplicitConf && ((conf > 1 && conf <= 100) || (isPercentScale && conf >= 0 && conf <= 100))) {
+      conf = conf / 100;
+    }
     if (conf < threshold) continue;
 
     const isPixel = rx > 1.5 || ry > 1.5 || rw > 1.5 || rh > 1.5;

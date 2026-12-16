@@ -8,11 +8,17 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
+import {
+  configToCountingLine,
+  getLineCountingNormal,
+  normalizeLineDirection,
+} from '../lib/yoloParser';
 import type {
   CameraConfig,
   CountingLine,
   DetectedBox,
   DocBatch,
+  LineDirection,
   LiveDetectionState,
 } from '../types';
 
@@ -67,7 +73,12 @@ export function LiveCameraHero({
   const hasWsImage = Boolean(liveFrame?.imageBase64);
   const hasAnyVideo = hasWsImage || hasMjpeg;
   const isStreamActive = directWsConnected || wsConnected || (hasMjpeg && mjpegLoaded);
-  const activeLines = liveFrame?.lines ?? [];
+  const effectiveDirection: LineDirection = normalizeLineDirection(
+    config.lineDirection,
+    config.lineOrientation,
+  );
+  const configuredLine = configToCountingLine(config);
+  const activeLines: CountingLine[] = [configuredLine];
 
   useEffect(() => {
     setMjpegError(false);
@@ -107,13 +118,20 @@ export function LiveCameraHero({
       const offsetX = (w - drawW) / 2;
       const offsetY = (h - drawH) / 2;
 
-      const lines: CountingLine[] = liveFrame?.lines ?? [];
+      const lines: CountingLine[] = [configToCountingLine(config)];
 
       // Clip half-plane shading & line drawing strictly inside the active video area
       ctx.save();
       ctx.beginPath();
       ctx.rect(offsetX, offsetY, drawW, drawH);
       ctx.clip();
+
+      const dirLabels: Record<LineDirection, { before: string; after: string }> = {
+        top_to_bottom: { before: 'Atas · Masuk', after: 'Bawah · Hitung ↓' },
+        bottom_to_top: { before: 'Bawah · Masuk', after: 'Atas · Hitung ↑' },
+        left_to_right: { before: 'Kiri · Masuk', after: 'Kanan · Hitung →' },
+        right_to_left: { before: 'Kanan · Masuk', after: 'Kiri · Hitung ←' },
+      };
 
       lines.forEach((line, idx) => {
         const x1 = offsetX + line.x1 * drawW;
@@ -126,15 +144,12 @@ export function LiveCameraHero({
         const len = Math.hypot(dx, dy);
 
         if (len > 2) {
-          // Orient tangent left-to-right so normal (nx, ny) always points top-to-bottom (Area A)
-          const flip = dx < -1e-6 ? -1 : 1;
-          const ux = (dx / len) * flip;
-          const uy = (dy / len) * flip;
-          const nx = -uy;
-          const ny = ux;
+          const ux = dx / len;
+          const uy = dy / len;
+          const { nx, ny } = getLineCountingNormal(line, effectiveDirection);
           const span = Math.max(drawW, drawH) * 2.5;
 
-          // Subtle Area A (Bawah / Zona Hitung) highlight synced with Node-RED model node
+          // Subtle counted-zone highlight aligned to configured chute direction
           ctx.fillStyle = idx === 0 ? 'rgba(163, 230, 53, 0.13)' : 'rgba(250, 204, 21, 0.08)';
           ctx.beginPath();
           ctx.moveTo(x1 - ux * span, y1 - uy * span);
@@ -149,7 +164,7 @@ export function LiveCameraHero({
             const my = (y1 + y2) / 2;
             ctx.font = '600 10px "JetBrains Mono", monospace';
 
-            // Top-to-bottom direction arrow across counting line
+            // Directional crossing arrow across counting line
             const arrowStartX = mx - nx * 10;
             const arrowStartY = my - ny * 10;
             const arrowEndX = mx + nx * 16;
@@ -207,8 +222,9 @@ export function LiveCameraHero({
               ctx.fillText(text, tx + 5, ty);
             };
 
-            drawTag('Area B · Atas', mx - nx * 24, my - ny * 24, '#e5e7eb');
-            drawTag('Area A · Bawah ↓', mx + nx * 30, my + ny * 30, '#bef264');
+            const tag = dirLabels[effectiveDirection];
+            drawTag(tag.before, mx - nx * 24, my - ny * 24, '#e5e7eb');
+            drawTag(tag.after, mx + nx * 30, my + ny * 30, '#bef264');
           }
         }
 
@@ -227,11 +243,13 @@ export function LiveCameraHero({
         ctx.lineTo(x2, y2);
         ctx.stroke();
 
-        // Endpoint handles mirroring Node-RED Draw Line widget
-        for (const [px, py] of [
+        // Endpoint handles inset slightly so edge-to-edge lines remain cleanly visible
+        for (const [rawPx, rawPy] of [
           [x1, y1],
           [x2, y2],
         ]) {
+          const px = Math.min(offsetX + drawW - 5, Math.max(offsetX + 5, rawPx));
+          const py = Math.min(offsetY + drawH - 5, Math.max(offsetY + 5, rawPy));
           ctx.fillStyle = '#18181b';
           ctx.beginPath();
           ctx.arc(px, py, 4.5, 0, Math.PI * 2);
@@ -277,7 +295,7 @@ export function LiveCameraHero({
     const observer = new ResizeObserver(draw);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [liveFrame, imgNaturalSize]);
+  }, [liveFrame, imgNaturalSize, config, effectiveDirection]);
 
   const radius = 56;
   const circumference = 2 * Math.PI * radius;
@@ -469,19 +487,11 @@ export function LiveCameraHero({
         </div>
       )}
 
-      {/* Honest Offline / Missing Image / Node-RED Draw Line Helper Bar */}
+      {/* Missing Video Frame or Unconnected Camera Helper Bar */}
       {liveFrame?.missingImage ? (
         <div className="relative z-10 px-3 sm:px-4 pb-3 sm:pb-4 flex items-center justify-between gap-3">
           <p className="text-[11px] sm:text-xs text-yellow-200/90 leading-snug">
-            {activeLines.length > 0
-              ? 'Kamera aktif menghitung sesuai garis Node-RED, namun Base64 image output belum dicentang pada node model.'
-              : 'Kamera terhubung tanpa preview gambar. Aktifkan "Base64 image output" dan "Draw line for section" di Node-RED.'}
-          </p>
-        </div>
-      ) : liveFrame && activeLines.length === 0 ? (
-        <div className="relative z-10 px-3 sm:px-4 pb-3 sm:pb-4 flex items-center justify-between gap-3">
-          <p className="text-[11px] sm:text-xs text-yellow-200/90 leading-snug">
-            Garis hitung belum diterima. Aktifkan "Draw line for section" &amp; "Assign ID to Object" pada node model di Node-RED.
+            Kamera terhubung dalam mode deteksi cepat ({activeLines.length > 0 ? 'pelacak browser aktif' : 'siap'}). Aktifkan Base64 image output atau stream MJPEG jika ingin menampilkan gambar video.
           </p>
         </div>
       ) : !hasAnyVideo && !liveFrame ? (
