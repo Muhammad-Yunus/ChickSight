@@ -95,6 +95,8 @@ export class BrowserObjectTracker {
   private readonly duplicateNmsIou: number;
   private nextId = 1;
   private tracks: InternalTrack[] = [];
+  /** Adaptive median/EMA flow speed (normalized units/frame) observed along chute direction */
+  private chuteSpeed = 0;
 
   constructor(opts: BrowserTrackerOptions = {}) {
     this.hysteresisBand = opts.hysteresisBand ?? 0.018;
@@ -105,6 +107,7 @@ export class BrowserObjectTracker {
   reset(): void {
     this.tracks = [];
     this.nextId = 1;
+    this.chuteSpeed = 0;
   }
 
   update(
@@ -115,12 +118,36 @@ export class BrowserObjectTracker {
     const detections = suppressDuplicateBoxes(rawBoxes, this.duplicateNmsIou);
     const band = this.hysteresisBand;
 
+    // Flow unit vector aligned to chute counting direction
+    let flowTx = 0;
+    let flowTy = 1;
+    if (direction === 'bottom_to_top') {
+      flowTx = 0;
+      flowTy = -1;
+    } else if (direction === 'left_to_right') {
+      flowTx = 1;
+      flowTy = 0;
+    } else if (direction === 'right_to_left') {
+      flowTx = -1;
+      flowTy = 0;
+    }
+
+    const priorSpeed = this.chuteSpeed * 0.85;
+
     // 1. Precompute predicted centroids for existing tracks
     const predictions = this.tracks.map((tr) => {
-      const damping = tr.missed > 0 ? 0.65 : 0.85;
+      if (tr.hits === 1 && priorSpeed > 0.04) {
+        return {
+          predCx: Math.max(-0.15, Math.min(1.15, tr.cx + flowTx * priorSpeed)),
+          predCy: Math.max(-0.15, Math.min(1.15, tr.cy + flowTy * priorSpeed)),
+          usedPrior: true,
+        };
+      }
+      const damping = tr.missed > 0 ? 0.9 : 1.0;
       return {
-        predCx: Math.max(-0.1, Math.min(1.1, tr.cx + tr.vx * damping)),
-        predCy: Math.max(-0.1, Math.min(1.1, tr.cy + tr.vy * damping)),
+        predCx: Math.max(-0.15, Math.min(1.15, tr.cx + tr.vx * damping)),
+        predCy: Math.max(-0.15, Math.min(1.15, tr.cy + tr.vy * damping)),
+        usedPrior: false,
       };
     });
 
@@ -152,9 +179,32 @@ export class BrowserObjectTracker {
         }
 
         const avgDiag = Math.max(0.05, Math.hypot((tr.w + det.w) * 0.5, (tr.h + det.h) * 0.5));
-        const maxGate = Math.min(0.28, Math.max(0.11, avgDiag * 1.9) + tr.missed * 0.035);
-        const dist = Math.hypot(detCx - pred.predCx, detCy - pred.predCy);
-        if (dist > maxGate) continue;
+        const rx = detCx - pred.predCx;
+        const ry = detCy - pred.predCy;
+
+        // Project prediction residual onto chute flow axis (along) and perpendicular axis (lateral)
+        const along = rx * flowTx + ry * flowTy;
+        const lateral = Math.abs(rx * -flowTy + ry * flowTx);
+
+        // Keep lateral & backward gates tight so objects in adjacent lanes or trailing behind
+        // never steal IDs across lanes, while allowing large forward steps along chute flow.
+        const measuredFlowSpeed = Math.max(0, tr.vx * flowTx + tr.vy * flowTy);
+        const hasFastVelocity = tr.hits >= 2 && measuredFlowSpeed >= 0.08;
+        const forwardGate =
+          hasFastVelocity || pred.usedPrior
+            ? Math.min(0.42, Math.max(0.26, avgDiag * 2.4) + tr.missed * 0.06)
+            : Math.min(0.58, Math.max(0.44, avgDiag * 3.6) + tr.missed * 0.08);
+        const backwardGate = hasFastVelocity
+          ? Math.min(0.18, Math.max(0.11, avgDiag * 1.1) + tr.missed * 0.03)
+          : pred.usedPrior
+            ? Math.min(0.38, Math.max(0.12, priorSpeed + 0.08) + tr.missed * 0.03)
+            : Math.min(0.10, Math.max(0.06, avgDiag * 0.7) + tr.missed * 0.02);
+        const lateralGate = Math.min(0.15, Math.max(0.085, avgDiag * 1.0) + tr.missed * 0.02);
+
+        const normLong = along >= 0 ? along / forwardGate : Math.abs(along) / backwardGate;
+        const normLat = lateral / lateralGate;
+        const ellipDist = Math.hypot(normLong, normLat);
+        if (ellipDist > 1.0) continue;
 
         const predIou = boxIou(
           predTopLeftX,
@@ -178,11 +228,11 @@ export class BrowserObjectTracker {
         );
         const bestIou = Math.max(predIou, rawIou);
 
-        const normDist = dist / maxGate;
-        const cost = normDist * 0.65 + (1 - bestIou) * 0.35;
-        if (cost <= 0.95) {
-          candidates.push({ trackIdx: t, detIdx: d, cost });
-        }
+        const areaRatio = Math.max(tr.w * tr.h, 1e-6) / Math.max(det.w * det.h, 1e-6);
+        const sizePenalty = Math.min(1, Math.abs(Math.log(areaRatio)) * 0.35);
+        const cost =
+          ellipDist * 0.62 + normLat * 0.16 + (1 - bestIou) * 0.14 + sizePenalty * 0.08;
+        candidates.push({ trackIdx: t, detIdx: d, cost });
       }
     }
 
@@ -193,6 +243,8 @@ export class BrowserObjectTracker {
     const detToTrack = new Map<number, InternalTrack>();
 
     let newlyCrossed = 0;
+    let frameSpeedSum = 0;
+    let frameSpeedCount = 0;
 
     for (const c of candidates) {
       if (matchedTrackIndices.has(c.trackIdx) || matchedDetIndices.has(c.detIdx)) continue;
@@ -207,9 +259,20 @@ export class BrowserObjectTracker {
       const dt = tr.missed + 1;
       const instVx = (detCx - tr.cx) / dt;
       const instVy = (detCy - tr.cy) / dt;
+      const instFlow = instVx * flowTx + instVy * flowTy;
+      if (instFlow > 0.02 && instFlow < 0.45) {
+        frameSpeedSum += instFlow;
+        frameSpeedCount += 1;
+      }
 
-      tr.vx = tr.vx * 0.55 + instVx * 0.45;
-      tr.vy = tr.vy * 0.55 + instVy * 0.45;
+      if (tr.hits === 1) {
+        // Initialize velocity directly from first observed motion instead of blending with 0
+        tr.vx = instVx;
+        tr.vy = instVy;
+      } else {
+        tr.vx = tr.vx * 0.45 + instVx * 0.55;
+        tr.vy = tr.vy * 0.45 + instVy * 0.55;
+      }
       tr.cx = detCx;
       tr.cy = detCy;
       tr.w = tr.w * 0.4 + det.w * 0.6;
@@ -267,13 +330,22 @@ export class BrowserObjectTracker {
         continue;
       }
       tr.missed += 1;
-      tr.cx += tr.vx * 0.65;
-      tr.cy += tr.vy * 0.65;
-      tr.vx *= 0.65;
-      tr.vy *= 0.65;
+      tr.cx += tr.vx * 0.9;
+      tr.cy += tr.vy * 0.9;
+      tr.vx *= 0.85;
+      tr.vy *= 0.85;
+
+      // Exited tracks (already on counted side) and 1-frame unconfirmed spawns expire faster
+      // so they cannot linger and steal detections from newly incoming objects
+      const maxCoast =
+        tr.counted || tr.confirmedSide === 'after'
+          ? Math.min(2, this.maxMissedFrames)
+          : tr.hits <= 1
+            ? Math.min(2, this.maxMissedFrames)
+            : this.maxMissedFrames;
 
       const inBounds = tr.cx >= -0.08 && tr.cx <= 1.08 && tr.cy >= -0.08 && tr.cy <= 1.08;
-      if (tr.missed <= this.maxMissedFrames && inBounds) {
+      if (tr.missed <= maxCoast && inBounds) {
         survivingTracks.push(tr);
       }
     }
@@ -311,6 +383,14 @@ export class BrowserObjectTracker {
       };
       survivingTracks.push(newTrack);
       detToTrack.set(d, newTrack);
+    }
+
+    if (frameSpeedCount > 0) {
+      const avgSpeed = frameSpeedSum / frameSpeedCount;
+      this.chuteSpeed =
+        this.chuteSpeed === 0 ? avgSpeed : this.chuteSpeed * 0.6 + avgSpeed * 0.4;
+    } else if (detections.length === 0) {
+      this.chuteSpeed *= 0.94;
     }
 
     this.tracks = survivingTracks;
